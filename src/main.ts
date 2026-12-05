@@ -2,7 +2,7 @@
 import { audio, sfx, suspendAudio, unlockAudio } from './audio';
 import { CONFIG, type Config } from './core/config';
 import { other, type Lane } from './core/field';
-import { command, lbState, newRun, tick, type Run } from './core/run';
+import { command, lbAttack, lbState, newRun, tick, type Run } from './core/run';
 import { pixelText } from './pixel-text';
 import { exportLog, logCount, logRun } from './playtest';
 import { FRAMES, cycle, has, region, sprite, word, type Word } from './sprites';
@@ -56,7 +56,7 @@ let ghostIdx = 0, ghostX = LANE_X.LEFT;
 // --- presentation state (never feeds back into the core) ---
 let camRow = 0, rbX = LANE_X.LEFT;
 let stepAt = -1e9, cutAt = -1e9, cutDir: Lane = 'LEFT', jukeAt = -1e9, tdAt = -1e9, startAt = 0;
-let shake = 0, hitStopUntil = 0, pursuerStepAcc = 0;
+let shake = 0, hitStopUntil = 0, pursuerStepAcc = 0, bitRow = -1; // bitRow: LB fake already announced
 let stepTimes: number[] = [];
 let stepLanes: Lane[] = [];
 type Particle = { x: number; wy: number; vx: number; vy: number; life: number; max: number; color: string; size: number };
@@ -79,6 +79,7 @@ function start() {
   particles = []; marks = []; popups = [];
   stepAt = cutAt = jukeAt = tdAt = -1e9;
   startAt = performance.now();
+  bitRow = -1;
   shake = 0;
   stepTimes = [];
   stepLanes = [];
@@ -162,10 +163,11 @@ function onStep(r: Run, prevLane: Lane) {
     sfx.cut();
     burst(LANE_X[prevLane] + (r.lane === 'RIGHT' ? 10 : -10), feetWy, 6, ['#c9b48a', '#a08860'], 0.6);
   }
-  if (ev.juke) {
+  if (ev.juke || ev.fake) {
     jukeAt = now;
     sfx.juke();
-    popup('JUKE!', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 26, 'juke');
+    if (ev.fake) popup('FAKE +40', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 22);
+    else popup('JUKE!', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 26, 'juke');
     burst(LANE_X[other(r.lane)], r.row * ROW_H, 10, ['#fff', '#ffd54a']);
     vibrate(30);
   }
@@ -416,13 +418,23 @@ function drawRow(r: Run, i: number, now: number) {
     }
     case 'DYNAMIC': {
       const st = lbState(r, i);
-      const atk = r.attack[i];
+      const lb = lbAttack(r, i);
+      const atk = lb?.lane ?? 'LEFT';
+      // Hold telegraph: from half the fake hold the committed LB fidgets; then it bites and switches once.
+      const hold = st === 'COMMITTED' && r.lastStepT !== null && !r.over ? r.t - r.lastStepT : 0;
+      const nervous = !lb?.faked && hold >= r.cfg.fakeHoldUs / 2;
+      if (lb?.faked && bitRow !== i) {
+        bitRow = i;
+        sfx.cut();
+        burst(LANE_X[atk], i * ROW_H, 8, ['#fff', '#c9b48a'], 0.7);
+      }
       if (st === 'COMMITTED') {
         ctx.fillStyle = 'rgba(255,82,82,.3)';
         ctx.fillRect(LANE_X[atk] - 42, rowY(i) - ROW_H / 2 + 2, 84, ROW_H - 4);
         chevrons(LANE_X[atk], rowY(i) - 4, '#fff');
       }
-      const x = st === 'COMMITTED' ? W / 2 + (LANE_X[atk] - W / 2) * (lunging ? 1 : 0.65) : W / 2;
+      const x = (st === 'COMMITTED' ? W / 2 + (LANE_X[atk] - W / 2) * (lunging ? 1 : 0.65) : W / 2)
+        + (nervous ? (Math.floor(now / 50) % 2 ? 2 : -2) : 0);
       shadow(x, y - 4, 26);
       const toRight = atk === 'RIGHT';
       const f = lunging ? (toRight ? FRAMES.lb.lungeRight : FRAMES.lb.lungeLeft)
@@ -430,6 +442,7 @@ function drawRow(r: Run, i: number, now: number) {
         : st === 'READING' ? FRAMES.lb.read : cycle(FRAMES.lb.wait, now, 3);
       if (!sprite(ctx, 'lb', f, x, y - 4)) body(x, y - 4, LB_JERSEY, 32, 40, '52', DEF_HELMET, st === 'COMMITTED' ? (toRight ? 5 : -5) : 0);
       if (st === 'READING') text('?', x + 22, y - 44, 18, '#ffd54a');
+      if (nervous && Math.floor(now / 100) % 2) text('!', x + 22, y - 44, 18, '#ff9a4a');
       return;
     }
   }
@@ -719,7 +732,8 @@ function frame(now: number) {
     ctx.fillStyle = TRIM;
     ctx.fillRect(56, 298, 248, 2);
     text(`TD ${r.touchdowns}  JUKE ${r.jukes}  BLOCK ${r.blocks}  STREAK ${r.maxStreak}`, W / 2, 324, 12, MUTED);
-    if (r.trucks) text(`TRUCK ${r.trucks}`, W / 2, 344, 12, MUTED);
+    const extra = [r.fakes && `FAKE ${r.fakes}`, r.trucks && `TRUCK ${r.trucks}`].filter(Boolean).join('  ');
+    if (extra) text(extra, W / 2, 344, 12, MUTED);
     text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 370, 14, newBest.yards ? GOLD : MUTED);
     if (mode === 'daily') {
       const d = dailyNow();

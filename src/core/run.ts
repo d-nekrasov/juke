@@ -1,5 +1,5 @@
 import { CONFIG, tierAt, type Config } from './config';
-import { Field, isSafe, type Lane } from './field';
+import { Field, isSafe, other, type Lane } from './field';
 
 export type Cause = 'TACKLED' | 'CAUGHT';
 export type Result = 'step' | 'ignored' | 'tackled' | 'caught';
@@ -23,10 +23,11 @@ export interface Run {
   score: number; // half points
   touchdowns: number;
   jukes: number;
+  fakes: number;
   blocks: number;
   trucks: number;
   attack: Record<number, Lane>; // LB read lane by row
-  last: { juke: boolean; block: boolean; truck: boolean; touchdown: boolean; points: number } | null;
+  last: { juke: boolean; fake: boolean; block: boolean; truck: boolean; touchdown: boolean; points: number } | null;
   over: null | { cause: Cause; t: number; row: number; lane: Lane };
 }
 
@@ -38,7 +39,7 @@ export function newRun(seed: string, cfg: Config = CONFIG, startRow = 0): Run {
     cfg, field, row: startRow, lane: 'LEFT', yards,
     distance: cfg.startDistance * MICRO, speed: tierAt(cfg, yards).speed, t: 0,
     lastStepT: null, freezeEnd: 0, streak: 0, maxStreak: 0, score: 0,
-    touchdowns: 0, jukes: 0, blocks: 0, trucks: 0, attack: {}, last: null, over: null,
+    touchdowns: 0, jukes: 0, fakes: 0, blocks: 0, trucks: 0, attack: {}, last: null, over: null,
   };
   field.at(startRow + cfg.bufferRows);
   readLB(run);
@@ -54,6 +55,14 @@ function readLB(run: Run) {
 export function lbState(run: Run, r: number): LBState {
   const d = r - run.row;
   return d > 2 ? 'WAITING' : d === 2 ? 'READING' : 'COMMITTED';
+}
+
+/** Effective attack of the LB in row r at active time t: a COMMITTED LB bites on a long hold and switches sides once. */
+export function lbAttack(run: Run, r: number, t = run.t): { lane: Lane; faked: boolean } | null {
+  const read = run.attack[r];
+  if (read === undefined) return null;
+  const faked = r - run.row === 1 && run.lastStepT !== null && t - run.lastStepT >= run.cfg.fakeHoldUs;
+  return { lane: faked ? other(read) : read, faked };
 }
 
 /** Active time since the last successful step, excluding the touchdown window. */
@@ -88,14 +97,16 @@ export function command(run: Run, lane: Lane, t: number): Result {
 
   const target = run.row + 1;
   const cell = run.field.at(target);
-  const attack = run.attack[target] ?? null;
+  const lb = lbAttack(run, target, t);
+  const attack = lb?.lane ?? null;
   const truck = !isSafe(cell, lane, attack);
   // A streak at the threshold survives one collision (tick above already dropped an expired streak).
   if (truck && run.streak < cfg.truckStreak) {
     run.over = { cause: 'TACKLED', t, row: target, lane };
     return 'tackled';
   }
-  const juke = !truck && cell === 'DYNAMIC' && run.lane === attack;
+  const fake = !truck && !!lb?.faked;
+  const juke = !truck && !fake && cell === 'DYNAMIC' && run.lane === attack;
   const block = !truck && (cell === 'BLOCK_LEFT' || cell === 'BLOCK_RIGHT');
 
   run.streak = truck ? 0 : run.lastStepT !== null && tempoElapsed(run, t) <= cfg.streakWindowUs ? run.streak + 1 : 0;
@@ -107,8 +118,9 @@ export function command(run: Run, lane: Lane, t: number): Result {
   run.lastStepT = t;
 
   const mult = cfg.multipliers.find(([min]) => run.streak >= min)![1];
-  let points = (cfg.points.step + (juke ? cfg.points.juke : 0) + (block ? cfg.points.block : 0)) * mult;
+  let points = (cfg.points.step + (juke ? cfg.points.juke : 0) + (fake ? cfg.points.fake : 0) + (block ? cfg.points.block : 0)) * mult;
   if (juke) run.jukes++;
+  if (fake) run.fakes++;
   if (block) run.blocks++;
   if (truck) run.trucks++;
   const touchdown = target % cfg.rowsPerField === 0;
@@ -121,6 +133,6 @@ export function command(run: Run, lane: Lane, t: number): Result {
   run.speed = tierAt(cfg, run.yards).speed;
   run.field.at(target + cfg.bufferRows);
   readLB(run);
-  run.last = { juke, block, truck, touchdown, points };
+  run.last = { juke, fake, block, truck, touchdown, points };
   return 'step';
 }

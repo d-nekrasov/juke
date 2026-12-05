@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CONFIG } from './config';
 import { Field, LANES, isSafe, other, validate, type Lane, type Row } from './field';
 import { rng } from './rng';
-import { command, lbState, newRun, tick, type Run } from './run';
+import { command, lbAttack, lbState, newRun, tick, type Run } from './run';
 
 const ms = (x: number) => x * 1000;
 const safeLanes = (run: Run) => LANES.filter((l) => isSafe(run.field.at(run.row + 1), l, run.attack[run.row + 1] ?? null));
@@ -98,24 +98,53 @@ describe('LB and Juke', () => {
   it('LEFT → LEFT → RIGHT is a Juke worth (5+15)×mult', () => {
     const run = lb();
     command(run, 'LEFT', 0);
-    command(run, 'LEFT', ms(500));
-    expect(command(run, 'RIGHT', ms(1000))).toBe('step');
+    command(run, 'LEFT', ms(300));
+    expect(command(run, 'RIGHT', ms(600))).toBe('step');
     expect([run.jukes, run.last?.juke, run.last?.points]).toEqual([1, true, 40]);
   });
 
   it('LEFT → RIGHT → RIGHT is a plain dodge', () => {
     const run = lb();
     command(run, 'LEFT', 0);
-    command(run, 'RIGHT', ms(500));
-    expect(command(run, 'RIGHT', ms(1000))).toBe('step');
+    command(run, 'RIGHT', ms(300));
+    expect(command(run, 'RIGHT', ms(600))).toBe('step');
     expect(run.jukes).toBe(0);
   });
 
   it('LEFT → RIGHT → LEFT is TACKLED', () => {
     const run = lb();
     command(run, 'LEFT', 0);
-    command(run, 'RIGHT', ms(500));
-    expect(command(run, 'LEFT', ms(1000))).toBe('tackled');
+    command(run, 'RIGHT', ms(300));
+    expect(command(run, 'LEFT', ms(600))).toBe('tackled');
+  });
+});
+
+describe('LB fake', () => {
+  const lb = () => scripted([...E(2), 'DYNAMIC', ...E(10)]);
+
+  it('holding 400 ms before a COMMITTED LB flips the attack: straight is a FAKE worth (5+40)×1', () => {
+    const run = lb();
+    command(run, 'LEFT', 0);
+    command(run, 'LEFT', ms(200)); // attack LEFT committed
+    expect(lbAttack(run, 3, ms(599))).toEqual({ lane: 'LEFT', faked: false });
+    expect(lbAttack(run, 3, ms(600))).toEqual({ lane: 'RIGHT', faked: true });
+    expect(command(run, 'LEFT', ms(600))).toBe('step');
+    expect([run.fakes, run.jukes, run.streak, run.last?.fake, run.last?.points]).toEqual([1, 0, 0, true, 90]);
+  });
+
+  it('after the bite the old safe side tackles', () => {
+    const run = lb();
+    command(run, 'LEFT', 0);
+    command(run, 'LEFT', ms(200));
+    expect(command(run, 'RIGHT', ms(600))).toBe('tackled');
+  });
+
+  it('a hold in READING does not fake', () => {
+    const run = lb();
+    command(run, 'LEFT', 0);
+    command(run, 'LEFT', ms(500)); // READING held 500 ms, then committed
+    expect(command(run, 'RIGHT', ms(700))).toBe('step');
+    expect([run.jukes, run.fakes]).toEqual([1, 0]);
   });
 });
 
