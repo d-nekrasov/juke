@@ -7,7 +7,7 @@ const MAX_RUNS = 300;
 export interface RunLog {
   at: string; seed: string; version: string; startRow: number;
   durationMs: number; yards: number; score: number; cause: string;
-  touchdowns: number; jukes: number; fakes: number; blocks: number; trucks: number; maxStreak: number;
+  touchdowns: number; jukes: number; fakes: number; blocks: number; trucks: number; clutches: number; maxStreak: number;
   intervalsMs: number[]; // between successful steps, active time
 }
 
@@ -22,7 +22,7 @@ export function logRun(r: Run, stepTimesUs: number[], startRow: number) {
   const entry: RunLog = {
     at: new Date().toISOString(), seed: r.field.seed, version: r.cfg.version, startRow,
     durationMs: Math.round(r.over!.t / 1000), yards: r.yards, score: r.score / 2, cause: r.over!.cause,
-    touchdowns: r.touchdowns, jukes: r.jukes, fakes: r.fakes, blocks: r.blocks, trucks: r.trucks, maxStreak: r.maxStreak,
+    touchdowns: r.touchdowns, jukes: r.jukes, fakes: r.fakes, blocks: r.blocks, trucks: r.trucks, clutches: r.clutches, maxStreak: r.maxStreak,
     intervalsMs: stepTimesUs.slice(1).map((t, i) => Math.round((t - stepTimesUs[i]) / 1000)),
   };
   const all = [...read(), entry].slice(-MAX_RUNS);

@@ -201,6 +201,29 @@ describe('Tempo Streak and score', () => {
   });
 });
 
+describe('clutch', () => {
+  it('a cut with D < 2 resets D to 10 for +25, once per field; straight or second time is a plain step', () => {
+    const run = scripted(E(30));
+    command(run, 'LEFT', 0); // D 15
+    expect(command(run, 'LEFT', ms(1700))).toBe('step'); // D 1.4, straight: no clutch
+    expect([run.clutches, run.distance]).toEqual([0, 6_400_000]);
+    expect(command(run, 'RIGHT', ms(2400))).toBe('step'); // D 0.8, cut
+    expect([run.clutches, run.distance, run.last?.clutch, run.last?.points]).toEqual([1, 10_000_000, true, 60]);
+    expect(command(run, 'LEFT', ms(3500))).toBe('step'); // D 1.2, cut, same field
+    expect([run.clutches, run.distance]).toEqual([1, 6_200_000]);
+  });
+
+  it('available again in the next field', () => {
+    const run = scripted(E(30));
+    run.clutchField = 0;
+    run.row = 20; // past the first end zone
+    run.lastStepT = 0;
+    tick(run, ms(1100)); // D 10 − 8.8 = 1.2
+    expect(command(run, 'RIGHT', ms(1100))).toBe('step');
+    expect(run.clutches).toBe(1);
+  });
+});
+
 describe('truck', () => {
   it('streak 20 survives one collision: 5 yards, no distance, streak spent; the next collision tackles', () => {
     const run = scripted([...E(21), 'STATIC_LEFT', 'EMPTY', 'STATIC_LEFT']);

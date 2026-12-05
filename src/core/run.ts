@@ -26,8 +26,10 @@ export interface Run {
   fakes: number;
   blocks: number;
   trucks: number;
+  clutches: number;
+  clutchField: number; // field index of the last clutch
   attack: Record<number, Lane>; // LB read lane by row
-  last: { juke: boolean; fake: boolean; block: boolean; truck: boolean; touchdown: boolean; points: number } | null;
+  last: { juke: boolean; fake: boolean; clutch: boolean; block: boolean; truck: boolean; touchdown: boolean; points: number } | null;
   over: null | { cause: Cause; t: number; row: number; lane: Lane };
 }
 
@@ -39,7 +41,7 @@ export function newRun(seed: string, cfg: Config = CONFIG, startRow = 0): Run {
     cfg, field, row: startRow, lane: 'LEFT', yards,
     distance: cfg.startDistance * MICRO, speed: tierAt(cfg, yards).speed, t: 0,
     lastStepT: null, freezeEnd: 0, streak: 0, maxStreak: 0, score: 0,
-    touchdowns: 0, jukes: 0, fakes: 0, blocks: 0, trucks: 0, attack: {}, last: null, over: null,
+    touchdowns: 0, jukes: 0, fakes: 0, blocks: 0, trucks: 0, clutches: 0, clutchField: -1, attack: {}, last: null, over: null,
   };
   field.at(startRow + cfg.bufferRows);
   readLB(run);
@@ -108,21 +110,25 @@ export function command(run: Run, lane: Lane, t: number): Result {
   const fake = !truck && !!lb?.faked;
   const juke = !truck && !fake && cell === 'DYNAMIC' && run.lane === attack;
   const block = !truck && (cell === 'BLOCK_LEFT' || cell === 'BLOCK_RIGHT');
+  const fieldNo = Math.floor((target - 1) / cfg.rowsPerField);
+  const clutch = !truck && lane !== run.lane && run.distance < cfg.clutchUnder * MICRO && fieldNo !== run.clutchField;
 
   run.streak = truck ? 0 : run.lastStepT !== null && tempoElapsed(run, t) <= cfg.streakWindowUs ? run.streak + 1 : 0;
   run.maxStreak = Math.max(run.maxStreak, run.streak);
   run.row = target;
   run.lane = lane;
   run.yards += cfg.yardsPerStep;
-  if (!truck) run.distance = Math.min(run.distance + cfg.yardsPerStep * MICRO, cfg.maxDistance * MICRO);
+  if (clutch) run.distance = cfg.clutchDistance * MICRO;
+  else if (!truck) run.distance = Math.min(run.distance + cfg.yardsPerStep * MICRO, cfg.maxDistance * MICRO);
   run.lastStepT = t;
 
   const mult = cfg.multipliers.find(([min]) => run.streak >= min)![1];
-  let points = (cfg.points.step + (juke ? cfg.points.juke : 0) + (fake ? cfg.points.fake : 0) + (block ? cfg.points.block : 0)) * mult;
+  let points = (cfg.points.step + (juke ? cfg.points.juke : 0) + (fake ? cfg.points.fake : 0) + (clutch ? cfg.points.clutch : 0) + (block ? cfg.points.block : 0)) * mult;
   if (juke) run.jukes++;
   if (fake) run.fakes++;
   if (block) run.blocks++;
   if (truck) run.trucks++;
+  if (clutch) { run.clutches++; run.clutchField = fieldNo; }
   const touchdown = target % cfg.rowsPerField === 0;
   if (touchdown) {
     run.touchdowns++;
@@ -133,6 +139,6 @@ export function command(run: Run, lane: Lane, t: number): Result {
   run.speed = tierAt(cfg, run.yards).speed;
   run.field.at(target + cfg.bufferRows);
   readLB(run);
-  run.last = { juke, fake, block, truck, touchdown, points };
+  run.last = { juke, fake, clutch, block, truck, touchdown, points };
   return 'step';
 }

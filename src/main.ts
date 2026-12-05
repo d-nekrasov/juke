@@ -55,6 +55,7 @@ let ghostIdx = 0, ghostX = LANE_X.LEFT;
 
 // --- presentation state (never feeds back into the core) ---
 let camRow = 0, rbX = LANE_X.LEFT;
+let clutchAt = -1e9, clutchFrom: Lane = 'LEFT';
 let stepAt = -1e9, cutAt = -1e9, cutDir: Lane = 'LEFT', jukeAt = -1e9, tdAt = -1e9, startAt = 0;
 let shake = 0, hitStopUntil = 0, pursuerStepAcc = 0, bitRow = -1; // bitRow: LB fake already announced
 let stepTimes: number[] = [];
@@ -77,7 +78,7 @@ function start() {
   runningSince = performance.now();
   camRow = run.row; rbX = LANE_X.LEFT;
   particles = []; marks = []; popups = [];
-  stepAt = cutAt = jukeAt = tdAt = -1e9;
+  stepAt = cutAt = jukeAt = tdAt = clutchAt = -1e9;
   startAt = performance.now();
   bitRow = -1;
   shake = 0;
@@ -170,6 +171,15 @@ function onStep(r: Run, prevLane: Lane) {
     else popup('JUKE!', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 26, 'juke');
     burst(LANE_X[other(r.lane)], r.row * ROW_H, 10, ['#fff', '#ffd54a']);
     vibrate(30);
+  }
+  if (ev.clutch) {
+    clutchAt = now; clutchFrom = prevLane;
+    sfx.juke();
+    sfx.block();
+    kick(5);
+    popup('CLUTCH!', '#9ad7ff', W / 2, RB_Y - 90, 28);
+    burst(LANE_X[prevLane], (r.row - 1) * ROW_H, 14, ['#fff', '#9ad7ff']);
+    vibrate(40);
   }
   if (ev.truck) {
     sfx.truck();
@@ -513,10 +523,13 @@ function drawGhost(r: Run, now: number, dt: number) {
 function drawPursuer(r: Run, now: number) {
   const d = r.distance / 1e6;
   const caught = r.over?.cause === 'CAUGHT';
-  const y = caught ? RB_Y + 40 : RB_Y + 70 + d * 6;
-  shadow(rbX, y, 24);
-  const f = caught ? FRAMES.pursuer.dive[Math.min(2, Math.floor((now - overAt) / 100))] : cycle(FRAMES.pursuer.run, now, 10);
-  if (!sprite(ctx, 'pursuer', f, rbX, y)) body(rbX, y, '#7a1414', 30, 42, '55', DEF_HELMET, caught ? 0 : Math.round(Math.sin(now / 50)) * 2);
+  const missed = now - clutchAt < 400; // dives into the lane the RB just left
+  const y = caught ? RB_Y + 40 : missed ? RB_Y + 50 : RB_Y + 70 + d * 6;
+  const x = missed ? LANE_X[clutchFrom] : rbX;
+  shadow(x, y, 24);
+  const f = caught ? FRAMES.pursuer.dive[Math.min(2, Math.floor((now - overAt) / 100))]
+    : missed ? FRAMES.pursuer.dive[Math.min(2, Math.floor((now - clutchAt) / 100))] : cycle(FRAMES.pursuer.run, now, 10);
+  if (!sprite(ctx, 'pursuer', f, x, y)) body(rbX, y, '#7a1414', 30, 42, '55', DEF_HELMET, caught ? 0 : Math.round(Math.sin(now / 50)) * 2);
 }
 
 function drawFx(now: number, dt: number, frozen: boolean) {
@@ -692,6 +705,9 @@ function frame(now: number) {
     ctx.fillRect(W - 4, H - 140, 4, 140);
     ctx.fillRect(4, H - 4, W - 8, 4);
   }
+  // Clutch hint: the pursuer is within reach and this field's clutch is unused.
+  if (phase === 'play' && d < r.cfg.clutchUnder && r.clutchField !== Math.floor(r.row / r.cfg.rowsPerField) && Math.floor(now / 120) % 2)
+    text('← CUT! →', W / 2, RB_Y - 50, 14, '#9ad7ff');
 
   popups = popups.filter((p) => now - p.t0 < 700);
   for (const p of popups) {
@@ -732,7 +748,7 @@ function frame(now: number) {
     ctx.fillStyle = TRIM;
     ctx.fillRect(56, 298, 248, 2);
     text(`TD ${r.touchdowns}  JUKE ${r.jukes}  BLOCK ${r.blocks}  STREAK ${r.maxStreak}`, W / 2, 324, 12, MUTED);
-    const extra = [r.fakes && `FAKE ${r.fakes}`, r.trucks && `TRUCK ${r.trucks}`].filter(Boolean).join('  ');
+    const extra = [r.fakes && `FAKE ${r.fakes}`, r.clutches && `CLUTCH ${r.clutches}`, r.trucks && `TRUCK ${r.trucks}`].filter(Boolean).join('  ');
     if (extra) text(extra, W / 2, 344, 12, MUTED);
     text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 370, 14, newBest.yards ? GOLD : MUTED);
     if (mode === 'daily') {
