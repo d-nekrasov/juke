@@ -3,6 +3,7 @@
 
 export const SHEETS = {
   rb: { w: 48, h: 64, cols: 4 },
+  rb2: { w: 48, h: 64, cols: 4 },
   dl: { w: 56, h: 56, cols: 4 },
   lb: { w: 48, h: 56, cols: 4 },
   ally: { w: 56, h: 56, cols: 4 },
@@ -14,6 +15,7 @@ export type SheetName = keyof typeof SHEETS;
 /** Frame indexes per sheet, row-major, as laid out in the prompts. */
 export const FRAMES = {
   rb: { run: [0, 1, 2, 3], idle: 4, handoff: 5, cutLeft: 6, cutRight: 7, juke: [8, 9, 10], sprint: 11, tackled: [12, 13], celebrate: [14, 15] },
+  rb2: { truck: [0, 1, 2, 3], clutch: [4, 5, 6], fire: 7 }, // truck ends on the power stride (3)
   dl: { stance: [0, 1], ready: 2, lunge: 3, missed: 4, blocked: 5, down: 6 },
   lb: { wait: [0, 1], read: 2, leanRight: 3, leanLeft: 4, lungeRight: 5, lungeLeft: 6, missed: 7 },
   ally: { ready: 0, drive: [1, 2], pancake: 3 },

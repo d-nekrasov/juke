@@ -55,7 +55,7 @@ let ghostIdx = 0, ghostX = LANE_X.LEFT;
 
 // --- presentation state (never feeds back into the core) ---
 let camRow = 0, rbX = LANE_X.LEFT;
-let clutchAt = -1e9, clutchFrom: Lane = 'LEFT';
+let clutchAt = -1e9, clutchFrom: Lane = 'LEFT', truckAt = -1e9;
 let stepAt = -1e9, cutAt = -1e9, cutDir: Lane = 'LEFT', jukeAt = -1e9, tdAt = -1e9, startAt = 0;
 let shake = 0, hitStopUntil = 0, pursuerStepAcc = 0, bitRow = -1; // bitRow: LB fake already announced
 let stepTimes: number[] = [];
@@ -82,7 +82,7 @@ function start() {
   runningSince = performance.now();
   camRow = run.row; rbX = LANE_X.LEFT;
   particles = []; marks = []; popups = []; anims = []; beat = null;
-  stepAt = cutAt = jukeAt = tdAt = clutchAt = -1e9;
+  stepAt = cutAt = jukeAt = tdAt = clutchAt = truckAt = -1e9;
   startAt = performance.now();
   bitRow = -1;
   shake = 0;
@@ -190,6 +190,7 @@ function onStep(r: Run, prevLane: Lane) {
     vibrate(40);
   }
   if (ev.truck) {
+    truckAt = now;
     sfx.truck();
     kick(8);
     hitStopUntil = now + 60;
@@ -486,9 +487,17 @@ function drawRB(r: Run, now: number) {
   const momentum = Math.min(r.streak, 20) / 20;
   shadow(x, y, 24);
   const over = r.over;
-  let f: number, lean = 0, bob = 0;
+  let f: number, lean = 0, bob = 0, sheet: 'rb' | 'rb2' = 'rb', flip = false;
+  const rb2 = has('rb2');
   if (over) {
     f = FRAMES.rb.tackled[Math.min(1, Math.floor((now - overAt) / 120))];
+  } else if (rb2 && now - truckAt < 320) {
+    sheet = 'rb2';
+    f = FRAMES.rb2.truck[Math.floor((now - truckAt) / 80)];
+  } else if (rb2 && now - clutchAt < 240) {
+    sheet = 'rb2';
+    f = FRAMES.rb2.clutch[Math.floor((now - clutchAt) / 80)];
+    flip = clutchFrom === 'LEFT'; // drawn dodging to image left
   } else if (now - jukeAt < 240) {
     f = FRAMES.rb.juke[Math.min(2, Math.floor((now - jukeAt) / 80))];
     lean = cutDir === 'RIGHT' ? 6 : -6;
@@ -501,16 +510,18 @@ function drawRB(r: Run, now: number) {
     f = now - startAt < 400 ? FRAMES.rb.handoff : FRAMES.rb.idle;
   } else {
     f = momentum > 0.5 ? cycle([FRAMES.rb.sprint, ...FRAMES.rb.run], now, 14) : cycle(FRAMES.rb.run, now, 8 + momentum * 6);
+    // Truck ready: the long stride becomes the "on fire" one, ball high.
+    if (rb2 && f === FRAMES.rb.sprint && r.streak >= r.cfg.truckStreak) { sheet = 'rb2'; f = FRAMES.rb2.fire; }
     bob = sinceStep < 200 ? -2 : Math.round(Math.sin(now / 60));
   }
   if (r.streak >= 10 && phase === 'play') {
     ctx.globalAlpha = 0.2;
-    sprite(ctx, 'rb', f, x, y + bob + 10);
+    sprite(ctx, sheet, f, x, y + bob + 10, flip);
     ctx.globalAlpha = 1;
   }
   // Sweat when the pursuer is breathing down his neck.
   if (!over && r.distance / 1e6 < 4 && Math.floor(now / 200) % 2) sprite(ctx, 'fx', FRAMES.fx.sweat, x + 18, y + bob - 40);
-  if (sprite(ctx, 'rb', f, x, y + bob)) return;
+  if (sprite(ctx, sheet, f, x, y + bob, flip)) return;
   if (over) {
     ctx.save();
     ctx.translate(x, y);
