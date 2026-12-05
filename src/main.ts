@@ -2,6 +2,7 @@
 import { audio, sfx, suspendAudio, unlockAudio } from './audio';
 import { other, type Lane } from './core/field';
 import { command, lbState, newRun, tick, type Run } from './core/run';
+import { exportLog, logCount, logRun } from './playtest';
 import { FRAMES, cycle, has, region, sprite, word, type Word } from './sprites';
 
 const W = 360, H = 640, ROW_H = 72, RB_Y = 460;
@@ -9,6 +10,7 @@ const LANE_X: Record<Lane, number> = { LEFT: 120, RIGHT: 240 };
 const params = new URLSearchParams(location.search);
 const FIXED_SEED = params.get('seed');
 const DEBUG = params.has('debug');
+const PLAYTEST = params.has('playtest'); // shows the log export button
 const START_ROW = Math.max(0, Math.floor(Number(params.get('from') ?? 0) / 5)); // debug: ?from=600 yards
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -40,6 +42,7 @@ let newBest = { yards: false, score: false };
 let camRow = 0, rbX = LANE_X.LEFT;
 let stepAt = -1e9, cutAt = -1e9, cutDir: Lane = 'LEFT', jukeAt = -1e9, tdAt = -1e9, startAt = 0;
 let shake = 0, hitStopUntil = 0, pursuerStepAcc = 0;
+let stepTimes: number[] = [];
 type Particle = { x: number; wy: number; vx: number; vy: number; life: number; max: number; color: string; size: number };
 let particles: Particle[] = [];
 let marks: { x: number; wy: number; t0: number }[] = [];
@@ -58,6 +61,7 @@ function start() {
   stepAt = cutAt = jukeAt = tdAt = -1e9;
   startAt = performance.now();
   shake = 0;
+  stepTimes = [];
   sfx.whistle();
   phase = 'play'; // the start tap itself is not a step
 }
@@ -73,6 +77,7 @@ function finish() {
   if (newBest.yards) best.yards = r.yards;
   if (newBest.score) best.score = r.score;
   save('juke.best', best);
+  logRun(r, stepTimes, START_ROW);
   if (r.over!.cause === 'TACKLED') {
     sfx.tackle();
     kick(10);
@@ -113,6 +118,7 @@ function onStep(r: Run, prevLane: Lane) {
   const ev = r.last!;
   const feetWy = r.row * ROW_H - 16;
   stepAt = now;
+  stepTimes.push(r.lastStepT!);
   sfx.step(r.streak);
   // grass kicked backwards (down-screen), more with momentum
   for (let i = 0; i < 4 + Math.min(r.streak, 20) / 4; i++) {
@@ -151,7 +157,10 @@ function onStep(r: Run, prevLane: Lane) {
 }
 
 // --- input ---
-const BUTTONS = { sound: { x: 50, y: 500, w: 120, h: 36 }, shake: { x: 190, y: 500, w: 120, h: 36 } };
+const BUTTONS = {
+  sound: { x: 50, y: 500, w: 120, h: 36 }, shake: { x: 190, y: 500, w: 120, h: 36 },
+  log: { x: 90, y: 546, w: 180, h: 30 },
+};
 const hit = (b: { x: number; y: number; w: number; h: number }, x: number, y: number) =>
   x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 
@@ -181,6 +190,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (phase === 'title') { // settings buttons are not game input
     if (hit(BUTTONS.sound, x, y)) return toggle('sound');
     if (hit(BUTTONS.shake, x, y)) return toggle('shake');
+    if (PLAYTEST && hit(BUTTONS.log, x, y)) return void exportLog();
   }
   input(x < W / 2 ? 'LEFT' : 'RIGHT', e.timeStamp);
 });
@@ -197,7 +207,11 @@ addEventListener('blur', pause);
 
 // --- layout: fit 9:16, integer scale when possible ---
 function fit() {
-  const s = Math.min(innerWidth / W, innerHeight / H);
+  const cs = getComputedStyle(document.body);
+  const px = (v: string) => parseFloat(v) || 0;
+  const aw = innerWidth - px(cs.paddingLeft) - px(cs.paddingRight); // minus safe areas
+  const ah = innerHeight - px(cs.paddingTop) - px(cs.paddingBottom);
+  const s = Math.min(aw / W, ah / H);
   const k = s >= 1 ? Math.floor(s * devicePixelRatio) / devicePixelRatio : s;
   canvas.style.width = `${W * k}px`;
   canvas.style.height = `${H * k}px`;
@@ -500,6 +514,12 @@ function frame(now: number) {
     if (Math.floor(now / 500) % 2 === 0) text('TAP TO PLAY', W / 2, 420, 22);
     button(BUTTONS.sound, 'SOUND', settings.sound);
     button(BUTTONS.shake, 'SHAKE', settings.shake);
+    if (PLAYTEST) {
+      const b = BUTTONS.log;
+      ctx.fillStyle = 'rgba(0,0,0,.45)';
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      text(`EXPORT LOG (${logCount()})`, b.x + b.w / 2, b.y + 20, 12, '#9ad7ff');
+    }
     text('← / → or tap halves · M mutes', W / 2, 600, 11, 'rgba(255,255,255,.7)');
     return;
   }
