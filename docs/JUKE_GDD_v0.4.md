@@ -188,6 +188,7 @@ End Zone — свободный зачётный ряд 20 каждого пол
 | `crowd.png` | 32×64 | 4 кадра | реакция трибун на тачдаун |
 | `endzone.png` | 300×72 | 1 | End Zone, ровно один ряд поля |
 | `logo.png` | — | свободная | логотип и надписи `TOUCHDOWN!`, `JUKE!`, `TACKLED`, `CAUGHT`, `NEW BEST!`; координаты в `WORDS` (`sprites.ts`) |
+| `words2.png` | — | свободная | надписи `FAKE!`, `CLUTCH!`, `TRUCK!`, `BLOCK!`, `GO!`, `PAUSED`, `CUT!`, `DAILY`, `NEW DAILY BEST!`; координаты там же, в `WORDS` |
 
 Номера кадров заданы в `FRAMES` (`sprites.ts`). Если лист отсутствует, вместо него рисуется заглушка. Промпты для генерации — `docs/sprite_prompts.md`. При замене листов с другой раскладкой нужно обновить `SHEETS`, `FRAMES` и `WORDS`.
 

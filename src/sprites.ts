@@ -21,8 +21,8 @@ export const FRAMES = {
   fx: { grass: [0, 1, 2, 3], cleat: 4, dust: 5, spark: [6, 7, 8], speed: 9, sweat: 10, chevronDown: 12, chevronUp: 13, question: 14, exclamation: 15, ball: 16, star: 17 },
 } as const;
 
-/** Words on logo.png: [x, y, w, h], measured from the processed sheet. */
-export const WORDS = {
+/** Words on logo.png and words2.png: [x, y, w, h], measured from the processed sheets. */
+const LOGO_WORDS = {
   logo: [1, 10, 158, 42],
   touchdown: [21, 68, 114, 16],
   juke: [50, 92, 54, 16],
@@ -30,11 +30,23 @@ export const WORDS = {
   caught: [44, 140, 70, 16],
   newBest: [27, 164, 102, 16],
 } as const;
+const WORDS2 = {
+  fake: [9, 8, 119, 24],
+  clutch: [11, 48, 115, 24],
+  truck: [4, 88, 128, 24],
+  block: [9, 128, 119, 24],
+  go: [29, 164, 79, 32],
+  paused: [10, 208, 117, 24],
+  cut: [7, 248, 122, 24],
+  daily: [10, 288, 116, 24],
+  newDailyBest: [7, 328, 122, 24],
+} as const;
+export const WORDS = { ...LOGO_WORDS, ...WORDS2 };
 export type Word = keyof typeof WORDS;
 
-type ImageName = SheetName | 'stands' | 'crowd' | 'endzone' | 'logo';
+type ImageName = SheetName | 'stands' | 'crowd' | 'endzone' | 'logo' | 'words2';
 const images: Partial<Record<ImageName, HTMLImageElement>> = {};
-for (const name of [...Object.keys(SHEETS), 'stands', 'crowd', 'endzone', 'logo'] as ImageName[]) {
+for (const name of [...Object.keys(SHEETS), 'stands', 'crowd', 'endzone', 'logo', 'words2'] as ImageName[]) {
   const img = new Image();
   img.onload = () => (images[name] = img);
   img.src = `${import.meta.env.BASE_URL}sprites/${name}.png`;
@@ -74,10 +86,10 @@ export function region(ctx: CanvasRenderingContext2D, name: ImageName, sx: numbe
   return true;
 }
 
-/** Draw a word from logo.png centred at (x, y) with integer-ish scale. */
+/** Draw a word from logo.png or words2.png centred at (x, y) with integer-ish scale. */
 export function word(ctx: CanvasRenderingContext2D, w: Word, x: number, y: number, scale = 1): boolean {
   const [sx, sy, sw, sh] = WORDS[w];
-  return region(ctx, 'logo', sx, sy, sw, sh, x - (sw * scale) / 2, y - (sh * scale) / 2, sw * scale, sh * scale);
+  return region(ctx, w in WORDS2 ? 'words2' : 'logo', sx, sy, sw, sh, x - (sw * scale) / 2, y - (sh * scale) / 2, sw * scale, sh * scale);
 }
 
 /** Pick a looping frame from a list by time. */

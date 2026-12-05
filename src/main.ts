@@ -67,7 +67,7 @@ let marks: { x: number; wy: number; t0: number }[] = [];
 let anims: { frames: readonly number[]; x: number; wy: number; t0: number; fps: number }[] = [];
 // The defender the RB just beat: knocked down by a truck, or fooled by a juke/fake.
 let beat: { row: number; x: number; kind: 'dl' | 'lb' | 'fooled'; t0: number } | null = null;
-let popups: { text: string; color: string; x: number; y: number; t0: number; size: number; word?: Word; scale?: number }[] = [];
+let popups: { text: string; color: string; x: number; y: number; t0: number; size: number; word?: Word; scale?: number; sub?: string }[] = [];
 
 const rowY = (r: number) => RB_Y - (r - camRow) * ROW_H;
 const worldToY = (wy: number) => RB_Y + camRow * ROW_H - wy; // wy = row * ROW_H
@@ -134,8 +134,9 @@ function pause() {
 }
 
 const kick = (amp: number) => { if (settings.shake) shake = Math.max(shake, amp); };
-function popup(text: string, color: string, x: number, y: number, size = 22, w?: Word, scale = 1) {
-  popups.push({ text, color, x, y, t0: performance.now(), size, word: w, scale });
+/** `sub` (points) is drawn under the word sprite; without the sprite `text` already carries it. */
+function popup(text: string, color: string, x: number, y: number, size = 22, w?: Word, scale = 1, sub?: string) {
+  popups.push({ text, color, x, y, t0: performance.now(), size, word: w, scale, sub });
 }
 function burst(x: number, wy: number, n: number, colors: string[], speed = 1) {
   for (let i = 0; i < n; i++) {
@@ -172,7 +173,7 @@ function onStep(r: Run, prevLane: Lane) {
   if (ev.juke || ev.fake) {
     jukeAt = now;
     sfx.juke();
-    if (ev.fake) popup('FAKE +40', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 22);
+    if (ev.fake) popup('FAKE +40', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 22, 'fake', 1, '+40');
     else popup('JUKE!', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 26, 'juke');
     burst(LANE_X[other(r.lane)], r.row * ROW_H, 10, ['#fff', '#ffd54a']);
     anims.push({ frames: FRAMES.fx.spark, x: LANE_X[other(r.lane)], wy: r.row * ROW_H + 20, t0: now, fps: 14 });
@@ -184,7 +185,7 @@ function onStep(r: Run, prevLane: Lane) {
     sfx.juke();
     sfx.block();
     kick(5);
-    popup('CLUTCH!', '#9ad7ff', W / 2, RB_Y - 90, 28);
+    popup('CLUTCH!', '#9ad7ff', W / 2, RB_Y - 90, 28, 'clutch');
     burst(LANE_X[prevLane], (r.row - 1) * ROW_H, 14, ['#fff', '#9ad7ff']);
     vibrate(40);
   }
@@ -192,7 +193,7 @@ function onStep(r: Run, prevLane: Lane) {
     sfx.truck();
     kick(8);
     hitStopUntil = now + 60;
-    popup('TRUCK!', '#ff9a4a', LANE_X[r.lane], RB_Y - 60, 26);
+    popup('TRUCK!', '#ff9a4a', LANE_X[r.lane], RB_Y - 60, 26, 'truck');
     burst(LANE_X[r.lane], r.row * ROW_H + 10, 16, ['#fff', '#ff9a4a', '#b52742']);
     anims.push({ frames: FRAMES.fx.spark, x: LANE_X[r.lane], wy: r.row * ROW_H + 30, t0: now, fps: 12 });
     beat = { row: r.row, x: LANE_X[r.lane] + (r.lane === 'LEFT' ? -26 : 26), kind: r.field.at(r.row) === 'DYNAMIC' ? 'lb' : 'dl', t0: now };
@@ -201,7 +202,7 @@ function onStep(r: Run, prevLane: Lane) {
   if (ev.block) {
     sfx.block();
     kick(3);
-    popup('BLOCK +10', '#9ad7ff', LANE_X[r.lane], RB_Y - 56, 16);
+    popup('BLOCK +10', '#9ad7ff', LANE_X[r.lane], RB_Y - 56, 16, 'block', 1, '+10');
     burst(LANE_X[r.lane], r.row * ROW_H + 10, 10, ['#fff', '#9ad7ff']);
     anims.push({ frames: FRAMES.fx.spark, x: LANE_X[r.lane] + 6, wy: r.row * ROW_H + 26, t0: now, fps: 14 });
   }
@@ -643,7 +644,9 @@ function drawTitle(now: number) {
   button(BUTTONS.shake, 'SHAKE', settings.shake);
   const d = dailyNow();
   panel(BUTTONS.daily.x, BUTTONS.daily.y, BUTTONS.daily.w, BUTTONS.daily.h);
-  text(`DAILY ${d.date.slice(5)}`, BUTTONS.daily.x + 12, BUTTONS.daily.y + 23, 14, GOLD, 'left');
+  const b = BUTTONS.daily;
+  if (word(ctx, 'daily', b.x + 12 + 58, b.y + 18)) text(d.date.slice(5), b.x + 134, b.y + 23, 12, WHITE, 'left');
+  else text(`DAILY ${d.date.slice(5)}`, b.x + 12, b.y + 23, 14, GOLD, 'left');
   text(d.yards ? `BEST ${d.yards}` : 'NEW FIELD', BUTTONS.daily.x + BUTTONS.daily.w - 12, BUTTONS.daily.y + 23, 12, d.yards ? WHITE : MUTED, 'right');
   if (PLAYTEST) {
     const b = BUTTONS.log;
@@ -738,20 +741,21 @@ function frame(now: number) {
   }
   // Clutch hint: the pursuer is within reach and this field's clutch is unused.
   if (phase === 'play' && d < r.cfg.clutchUnder && r.clutchField !== Math.floor(r.row / r.cfg.rowsPerField) && Math.floor(now / 120) % 2)
-    text('← CUT! →', W / 2, RB_Y - 50, 14, '#9ad7ff');
+    if (!word(ctx, 'cut', W / 2, RB_Y - 58)) text('← CUT! →', W / 2, RB_Y - 50, 14, '#9ad7ff');
 
   popups = popups.filter((p) => now - p.t0 < 700);
   for (const p of popups) {
     const a = (now - p.t0) / 700;
     const pop = a < 0.15 ? 1 + (0.15 - a) * 3 : 1;
     ctx.globalAlpha = 1 - a * a;
-    if (!(p.word && word(ctx, p.word, p.x, p.y - a * 30, (p.scale ?? 1) * pop)))
-      text(p.text, p.x, p.y - a * 30, Math.round(p.size * pop), p.color);
+    if (p.word && word(ctx, p.word, p.x, p.y - a * 30, (p.scale ?? 1) * pop)) {
+      if (p.sub) text(p.sub, p.x, p.y - a * 30 + 26, 14, p.color);
+    } else text(p.text, p.x, p.y - a * 30, Math.round(p.size * pop), p.color);
     ctx.globalAlpha = 1;
   }
 
   drawHud(r, d);
-  if (now - startAt < 1200 && r.row === START_ROW) text('GO!', W / 2, 300, 40, '#fff');
+  if (now - startAt < 1200 && r.row === START_ROW && !word(ctx, 'go', W / 2, 286, 1.5)) text('GO!', W / 2, 300, 40, '#fff');
 
   if (DEBUG) {
     ctx.font = 'bold 10px monospace';
@@ -766,7 +770,7 @@ function frame(now: number) {
     ctx.fillStyle = 'rgba(16,26,40,.64)';
     ctx.fillRect(0, 0, W, H);
     panel(42, 224, 276, 174);
-    text('PAUSED', W / 2, 293, 35, GOLD);
+    if (!word(ctx, 'paused', W / 2, 279, 1.5)) text('PAUSED', W / 2, 293, 35, GOLD);
     action('TAP TO RESUME', 330);
   }
   if (phase === 'over' && now - overAt > 250) {
@@ -785,7 +789,8 @@ function frame(now: number) {
     text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 370, 14, newBest.yards ? GOLD : MUTED);
     if (mode === 'daily') {
       const d = dailyNow();
-      text(newBest.daily ? 'NEW DAILY BEST!' : `DAILY BEST ${d.yards} YDS`, W / 2, 394, 14, newBest.daily ? GOLD : MUTED);
+      if (!(newBest.daily && word(ctx, 'newDailyBest', W / 2, 390)))
+        text(newBest.daily ? 'NEW DAILY BEST!' : `DAILY BEST ${d.yards} YDS`, W / 2, 394, 14, newBest.daily ? GOLD : MUTED);
     } else text(newBest.score ? 'NEW BEST SCORE!' : `BEST SCORE ${fmtScore(best.score)}`, W / 2, 394, 14, newBest.score ? GOLD : MUTED);
     if (now - overAt > 350) action('TAP TO RETRY', 438);
   }
