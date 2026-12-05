@@ -201,6 +201,7 @@ addEventListener('keydown', (e) => {
   else if ((e.key === ' ' || e.key === 'Enter') && phase !== 'play') input('LEFT', e.timeStamp);
   else if (e.key === 'm' || e.key === 'M') toggle('sound');
 });
+for (const ev of ['touchend', 'click', 'keydown']) document.addEventListener(ev, unlockAudio, { passive: true });
 for (const ev of ['contextmenu', 'dblclick', 'gesturestart']) document.addEventListener(ev, (e) => e.preventDefault());
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 addEventListener('blur', pause);

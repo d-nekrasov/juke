@@ -4,7 +4,7 @@ let master: GainNode;
 let noiseBuf: AudioBuffer;
 export const audio = { on: true };
 
-/** Must be called from a user gesture (iOS). */
+/** Must be called from a user gesture. iOS Safari only counts touchend/click/keydown, not pointerdown. */
 export function unlockAudio() {
   try {
     if (!ac) {
@@ -16,7 +16,14 @@ export function unlockAudio() {
       const d = noiseBuf.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
-    if (ac.state !== 'running') void ac.resume();
+    if (ac.state !== 'running') {
+      void ac.resume();
+      // iOS fully unlocks only after something is started inside the gesture.
+      const src = ac.createBufferSource();
+      src.buffer = ac.createBuffer(1, 1, ac.sampleRate);
+      src.connect(ac.destination);
+      src.start();
+    }
   } catch { ac = null; }
 }
 
