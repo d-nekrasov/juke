@@ -1,12 +1,18 @@
 // Browser layer: rendering (sprites with placeholder fallback), feedback, audio, input, lifecycle, records.
 import { audio, sfx, suspendAudio, unlockAudio } from './audio';
+import { CONFIG, type Config } from './core/config';
 import { other, type Lane } from './core/field';
 import { command, lbState, newRun, tick, type Run } from './core/run';
+import { pixelText } from './pixel-text';
 import { exportLog, logCount, logRun } from './playtest';
 import { FRAMES, cycle, has, region, sprite, word, type Word } from './sprites';
 
 const W = 360, H = 640, ROW_H = 72, RB_Y = 460;
 const LANE_X: Record<Lane, number> = { LEFT: 120, RIGHT: 240 };
+const INK = '#101a28', PANEL = '#192c42', TRIM = '#455e79';
+const WHITE = '#f9f2d4', MUTED = '#adc2d4', GOLD = '#ffc857';
+const GRASS = ['#427d39', '#4b8a40'];
+const PAINT = '#d9e7ad';
 const params = new URLSearchParams(location.search);
 const FIXED_SEED = params.get('seed');
 const DEBUG = params.has('debug');
@@ -221,20 +227,17 @@ addEventListener('resize', fit);
 fit();
 
 // --- drawing helpers ---
-function text(s: string, x: number, y: number, size: number, color = '#fff', align: CanvasTextAlign = 'center') {
-  ctx.font = `bold ${size}px monospace`;
-  ctx.textAlign = align;
-  ctx.fillStyle = '#000';
-  ctx.fillText(s, x + 2, y + 2);
-  ctx.fillStyle = color;
-  ctx.fillText(s, x, y);
+function text(s: string, x: number, y: number, size: number, color = WHITE, align: CanvasTextAlign = 'center') {
+  pixelText(ctx, s, x, y, size, color, align);
 }
 
 function shadow(x: number, y: number, w: number) {
-  ctx.fillStyle = 'rgba(0,0,0,.28)';
-  ctx.beginPath();
-  ctx.ellipse(x, y, w / 2, 5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const left = Math.round(x - w / 2);
+  const top = Math.round(y - 4);
+  ctx.fillStyle = 'rgba(22,51,29,.42)';
+  ctx.fillRect(left, top + 2, w, 4);
+  ctx.fillRect(left + 4, top, w - 8, 2);
+  ctx.fillRect(left + 4, top + 6, w - 8, 2);
 }
 
 /** Placeholder body: jersey, pads, helmet. `lean` shifts the upper body. */
@@ -276,23 +279,24 @@ function chevrons(x: number, y: number, color: string, up = false) {
 }
 
 // --- world ---
-const DL_JERSEY = '#9e1b1b', DEF_HELMET = '#7a1010', LB_JERSEY = '#c4361f', HOME_JERSEY = '#1e4fb3', HOME_HELMET = '#1e4fb3';
+const DL_JERSEY = '#b52742', DEF_HELMET = '#841e37', LB_JERSEY = '#cc3650', HOME_JERSEY = '#265ac0', HOME_HELMET = '#265ac0';
 
 function drawStands(now: number) {
   const cheer = now - tdAt < 1400;
+  if (cheer && has('crowd')) {
+    const f = 1 + (Math.floor(now / 120) % 3);
+    const off = ((camRow * ROW_H) % 64 + 64) % 64;
+    for (let y = off - 64; y < H; y += 64) {
+      region(ctx, 'crowd', f * 32, 0, 32, 64, -4, y);
+      region(ctx, 'crowd', f * 32, 0, 32, 64, W - 28, y, 32, 64, true);
+    }
+    return;
+  }
   if (has('stands')) {
     const off = (((camRow * ROW_H) % 256) + 256) % 256; // scroll with the field
     for (let y = off - 256; y < H; y += 256) {
       region(ctx, 'stands', 0, 0, 32, 256, -4, y);
       region(ctx, 'stands', 32, 0, 32, 256, W - 28, y);
-    }
-    if (cheer) { // crowd reaction over the outer stands
-      const f = 1 + (Math.floor(now / 120) % 3);
-      const coff = (((camRow * ROW_H) % 64) + 64) % 64;
-      for (let y = coff - 64; y < H; y += 64) {
-        region(ctx, 'crowd', f * 32, 0, 16, 64, 0, y, 16, 64);
-        region(ctx, 'crowd', f * 32, 0, 16, 64, W - 16, y, 16, 64, true);
-      }
     }
     return;
   }
@@ -321,43 +325,43 @@ function drawStands(now: number) {
   ctx.fillRect(W - 28, 0, 2, H);
 }
 
-function drawField(r: Run) {
-  ctx.fillStyle = '#2f7d32';
+function drawField(cfg: Config) {
+  ctx.fillStyle = GRASS[0];
   ctx.fillRect(0, 0, W, H);
-  const field = r.cfg.rowsPerField;
+  const field = cfg.rowsPerField;
   for (let i = Math.floor(camRow) - 4; i <= Math.ceil(camRow) + 8; i++) {
-    const y = rowY(i);
-    if (i > 0 && i % field === 0 && region(ctx, 'endzone', 0, 0, 300, 72, 30, y - ROW_H / 2)) {
-      // sprite end zone
-    } else if (i > 0 && i % field === 0) {
-      ctx.fillStyle = '#1f5fa8';
-      ctx.fillRect(30, y - ROW_H / 2, W - 60, ROW_H);
-      ctx.fillStyle = 'rgba(255,255,255,.07)';
-      for (let s = 0; s < 6; s++) ctx.fillRect(30 + s * 50, y - ROW_H / 2, 25, ROW_H);
-      text('HOUNDS', W / 2, y + 10, 26, 'rgba(255,255,255,.9)');
-    } else {
-      ctx.fillStyle = i % 2 ? '#2f7d32' : '#2a7330'; // mowing stripes
-      ctx.fillRect(30, y - ROW_H / 2, W - 60, ROW_H);
+    const y = Math.round(rowY(i));
+    const top = y - ROW_H / 2;
+    const endzone = i > 0 && i % field === 0;
+    if (endzone) {
+      if (!region(ctx, 'endzone', 0, 0, 300, 72, 30, top)) {
+        ctx.fillStyle = HOME_JERSEY;
+        ctx.fillRect(30, top, W - 60, ROW_H);
+        text('HOUNDS', W / 2, y + 14, 28);
+      }
+      continue;
     }
-    const ly = y + ROW_H / 2;
-    ctx.fillStyle = 'rgba(255,255,255,.85)';
-    ctx.fillRect(30, ly - 1, W - 60, 2);
-    for (const hx of [150, 210]) ctx.fillRect(hx - 4, ly - ROW_H / 2, 8, 2);
-    for (const hx of [36, W - 44]) ctx.fillRect(hx, ly - ROW_H / 2, 8, 2);
-    const yardInField = (((i % field) + field) % field) * r.cfg.yardsPerStep;
-    if (yardInField % 10 === 0 && yardInField !== 0) {
-      const n = yardInField <= 50 ? yardInField : 100 - yardInField;
-      text(String(n), 56, ly - 6, 14, 'rgba(255,255,255,.85)');
-      text(String(n), W - 56, ly - 6, 14, 'rgba(255,255,255,.85)');
+    const yards = (((i % field) + field) % field) * cfg.yardsPerStep;
+    const major = yards % 10 === 0;
+    ctx.fillStyle = GRASS[Math.floor(yards / 10) % 2];
+    ctx.fillRect(30, top, W - 60, ROW_H);
+    ctx.fillStyle = PAINT;
+    for (const x of [30, 147, 205, W - 38]) ctx.fillRect(x, y - 1, 8, 2);
+    if (major) {
+      ctx.fillRect(30, top, W - 60, 2);
+      if (yards === 0) continue;
+      const n = String(Math.min(yards, field * cfg.yardsPerStep - yards));
+      pixelText(ctx, n, 58, top + 22, 14, PAINT, 'center', false);
+      pixelText(ctx, n, W - 58, top + 22, 14, PAINT, 'center', false);
     }
   }
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(28, 0, 3, H);
-  ctx.fillRect(W - 31, 0, 3, H);
+  ctx.fillStyle = PAINT;
+  ctx.fillRect(28, 0, 2, H);
+  ctx.fillRect(W - 30, 0, 2, H);
 }
 
 function drawDL(x: number, y: number, now: number, state: 'stance' | 'lunge' | 'blocked') {
-  shadow(x, y, 44);
+  shadow(x, y, 36);
   const f = state === 'lunge' ? FRAMES.dl.lunge : state === 'blocked' ? FRAMES.dl.blocked : cycle(FRAMES.dl.stance, now + x * 7, 2);
   if (sprite(ctx, 'dl', f, x, y + 4)) return;
   body(x, y + 4, state === 'blocked' ? '#6e1414' : DL_JERSEY, 46, 46, '9', DEF_HELMET, state === 'blocked' ? 3 : 0);
@@ -375,7 +379,7 @@ function drawRow(r: Run, i: number, now: number) {
       drawDL(LANE_X[other(open)], y, now, lunging ? 'lunge' : 'stance');
       drawDL(LANE_X[open] + 8, y - 12, now, 'blocked');
       const ax = LANE_X[open] - 4, ay = y + 10;
-      shadow(ax, ay, 40);
+      shadow(ax, ay, 32);
       if (!sprite(ctx, 'ally', cycle(FRAMES.ally.drive, now, 6), ax, ay)) body(ax, ay, '#f2f2f2', 40, 40, '64', HOME_HELMET, 2);
       return chevrons(LANE_X[open] - 38, rowY(i), '#7cf07c', true);
     }
@@ -388,7 +392,7 @@ function drawRow(r: Run, i: number, now: number) {
         chevrons(LANE_X[atk], rowY(i) - 4, '#fff');
       }
       const x = st === 'COMMITTED' ? W / 2 + (LANE_X[atk] - W / 2) * (lunging ? 1 : 0.65) : W / 2;
-      shadow(x, y - 4, 34);
+      shadow(x, y - 4, 26);
       const toRight = atk === 'RIGHT';
       const f = lunging ? (toRight ? FRAMES.lb.lungeRight : FRAMES.lb.lungeLeft)
         : st === 'COMMITTED' ? (toRight ? FRAMES.lb.leanRight : FRAMES.lb.leanLeft)
@@ -404,13 +408,7 @@ function drawRB(r: Run, now: number) {
   const x = rbX, y = RB_Y + 22;
   const sinceStep = now - stepAt;
   const momentum = Math.min(r.streak, 20) / 20;
-  // afterimages at high momentum
-  if (r.streak >= 10 && phase === 'play') {
-    ctx.globalAlpha = 0.18;
-    body(x, y + 10, HOME_JERSEY, 28, 42, '', HOME_HELMET);
-    ctx.globalAlpha = 1;
-  }
-  shadow(x, y, 30);
+  shadow(x, y, 24);
   const over = r.over;
   let f: number, lean = 0, bob = 0;
   if (over) {
@@ -426,6 +424,11 @@ function drawRB(r: Run, now: number) {
   } else {
     f = momentum > 0.5 ? cycle([FRAMES.rb.sprint, ...FRAMES.rb.run], now, 14) : cycle(FRAMES.rb.run, now, 8 + momentum * 6);
     bob = sinceStep < 200 ? -2 : Math.round(Math.sin(now / 60));
+  }
+  if (r.streak >= 10 && phase === 'play') {
+    ctx.globalAlpha = 0.2;
+    sprite(ctx, 'rb', f, x, y + bob + 10);
+    ctx.globalAlpha = 1;
   }
   if (sprite(ctx, 'rb', f, x, y + bob)) return;
   if (over) {
@@ -448,7 +451,7 @@ function drawPursuer(r: Run, now: number) {
   const d = r.distance / 1e6;
   const caught = r.over?.cause === 'CAUGHT';
   const y = caught ? RB_Y + 40 : RB_Y + 70 + d * 6;
-  shadow(rbX, y, 32);
+  shadow(rbX, y, 24);
   const f = caught ? FRAMES.pursuer.dive[Math.min(2, Math.floor((now - overAt) / 100))] : cycle(FRAMES.pursuer.run, now, 10);
   if (!sprite(ctx, 'pursuer', f, rbX, y)) body(rbX, y, '#7a1414', 30, 42, '55', DEF_HELMET, caught ? 0 : Math.round(Math.sin(now / 50)) * 2);
 }
@@ -487,13 +490,94 @@ function drawSpeedLines(r: Run, now: number) {
   }
 }
 
+function panel(x: number, y: number, w: number, h: number) {
+  ctx.fillStyle = INK;
+  ctx.fillRect(x - 4, y + 4, w + 8, h - 4);
+  ctx.fillRect(x, y, w, h + 4);
+  ctx.fillStyle = PANEL;
+  ctx.fillRect(x, y + 4, w, h - 8);
+  ctx.fillStyle = TRIM;
+  ctx.fillRect(x, y + 4, w, 2);
+}
+
+function action(label: string, y: number) {
+  const x = 68, w = W - x * 2;
+  ctx.fillStyle = '#9a551e';
+  ctx.fillRect(x, y + 4, w, 40);
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(x, y, w, 38);
+  ctx.fillStyle = '#ffe3a2';
+  ctx.fillRect(x, y, w, 2);
+  pixelText(ctx, label, W / 2, y + 26, 14, INK, 'center', false);
+}
+
 function button(b: { x: number; y: number; w: number; h: number }, label: string, on: boolean) {
-  ctx.fillStyle = on ? 'rgba(0,0,0,.45)' : 'rgba(0,0,0,.25)';
-  ctx.fillRect(b.x, b.y, b.w, b.h);
-  ctx.strokeStyle = on ? '#ffd54a' : 'rgba(255,255,255,.4)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-  text(`${label} ${on ? 'ON' : 'OFF'}`, b.x + b.w / 2, b.y + 23, 13, on ? '#fff' : 'rgba(255,255,255,.5)');
+  panel(b.x, b.y, b.w, b.h);
+  text(label, b.x + 12, b.y + 21, 12, WHITE, 'left');
+  text(on ? 'ON' : 'OFF', b.x + b.w - 12, b.y + 21, 12, on ? GOLD : MUTED, 'right');
+}
+
+function drawTitle(now: number) {
+  drawField(CONFIG);
+  drawStands(now);
+  panel(42, 116, 276, 342);
+  if (!word(ctx, 'logo', W / 2, 184, 1.5)) text('JUKE!', W / 2, 207, 42, GOLD);
+  ctx.save();
+  ctx.translate(W / 2, 283);
+  ctx.scale(1.5, 1.5);
+  shadow(0, 0, 24);
+  if (!sprite(ctx, 'rb', cycle(FRAMES.rb.run, now, 6), 0, 0)) body(0, 0, HOME_JERSEY, 26, 34, '22', HOME_HELMET);
+  ctx.restore();
+  ctx.fillStyle = TRIM;
+  ctx.fillRect(68, 308, 224, 2);
+  ctx.fillRect(179, 326, 2, 40);
+  text('BEST YARDS', 123, 332, 12, MUTED);
+  text('BEST SCORE', 237, 332, 12, MUTED);
+  text(String(best.yards), 123, 360, 21, WHITE);
+  text(fmtScore(best.score), 237, 360, 21, WHITE);
+  action('TAP TO PLAY', 396);
+  button(BUTTONS.sound, 'SOUND', settings.sound);
+  button(BUTTONS.shake, 'SHAKE', settings.shake);
+  if (PLAYTEST) {
+    const b = BUTTONS.log;
+    panel(b.x, b.y, b.w, b.h);
+    text(`EXPORT LOG (${logCount()})`, b.x + b.w / 2, b.y + 19, 12, MUTED);
+  }
+  text('← / → OR TAP HALVES · M MUTES', W / 2, 603, 12);
+}
+
+function drawHud(r: Run, distance: number) {
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, W, 78);
+  ctx.fillStyle = PANEL;
+  ctx.fillRect(0, 0, W, 72);
+  ctx.fillStyle = TRIM;
+  ctx.fillRect(0, 72, W, 2);
+  ctx.fillRect(121, 13, 2, 47);
+  ctx.fillRect(237, 13, 2, 47);
+
+  const yards = String(r.yards);
+  text(yards, W / 2, 44, yards.length < 5 ? 35 : yards.length < 7 ? 21 : 14, GOLD);
+  text('YDS', W / 2, 60, 12, MUTED);
+  text(`BEST ${best.yards}`, W - 16, 20, 12, MUTED, 'right');
+  text(`TD ${r.touchdowns}`, W - 16, 36, 12, WHITE, 'right');
+  text('SCORE', 247, 60, 12, MUTED, 'left');
+  const score = fmtScore(r.score);
+  text(score, W - 16, 60, score.length <= 5 ? 14 : 12, WHITE, 'right');
+
+  const fraction = distance / r.cfg.maxDistance;
+  const fill = fraction < 0.3 ? '#f76155' : fraction < 0.6 ? GOLD : '#9ad668';
+  text('PURSUER', 16, 20, 12, MUTED, 'left');
+  for (let i = 0; i < 10; i++) {
+    const x = 16 + i * 9;
+    ctx.fillStyle = INK;
+    ctx.fillRect(x, 27, 7, 9);
+    const width = Math.min(7, Math.max(0, Math.round((fraction * 10 - i) * 7)));
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, 27, width, 9);
+  }
+  const mult = r.cfg.multipliers.find(([min]) => r.streak >= min)![1] / 2;
+  if (mult > 1) text(`×${mult}`, 16, 60, 14, GOLD, 'left');
 }
 
 // --- frame ---
@@ -504,26 +588,7 @@ function frame(now: number) {
   lastFrame = now;
   if (phase === 'play' && tick(run!, activeAt(now))) finish();
 
-  if (!run) {
-    ctx.fillStyle = '#2f7d32';
-    ctx.fillRect(0, 0, W, H);
-    for (let i = 0; i < 10; i++) { ctx.fillStyle = i % 2 ? '#2f7d32' : '#2a7330'; ctx.fillRect(30, i * ROW_H, W - 60, ROW_H); }
-    drawStands(now);
-    if (!word(ctx, 'logo', W / 2, 215, 2)) text('JUKE!', W / 2, 230, 64, '#ffd54a');
-    text(`BEST ${best.yards} YDS`, W / 2, 300, 18);
-    text(`BEST SCORE ${fmtScore(best.score)}`, W / 2, 326, 14);
-    if (Math.floor(now / 500) % 2 === 0) text('TAP TO PLAY', W / 2, 420, 22);
-    button(BUTTONS.sound, 'SOUND', settings.sound);
-    button(BUTTONS.shake, 'SHAKE', settings.shake);
-    if (PLAYTEST) {
-      const b = BUTTONS.log;
-      ctx.fillStyle = 'rgba(0,0,0,.45)';
-      ctx.fillRect(b.x, b.y, b.w, b.h);
-      text(`EXPORT LOG (${logCount()})`, b.x + b.w / 2, b.y + 20, 12, '#9ad7ff');
-    }
-    text('← / → or tap halves · M mutes', W / 2, 600, 11, 'rgba(255,255,255,.7)');
-    return;
-  }
+  if (!run) return drawTitle(now);
 
   const r = run;
   const frozen = now < hitStopUntil;
@@ -543,7 +608,7 @@ function frame(now: number) {
 
   ctx.save();
   if (shake > 0.3) ctx.translate(Math.round((Math.random() - 0.5) * shake), Math.round((Math.random() - 0.5) * shake));
-  drawField(r);
+  drawField(r.cfg);
   drawStands(now);
   drawSpeedLines(r, now);
   drawFx(now, dt, frozen);
@@ -552,14 +617,12 @@ function frame(now: number) {
   drawPursuer(r, now);
   ctx.restore();
 
-  // danger vignette
+  // Pixel border pulses when the pursuer is close.
   if (phase === 'play' && d < 4) {
-    const a = (1 - d / 4) * (0.35 + 0.15 * Math.sin(now / 80));
-    const g = ctx.createLinearGradient(0, H, 0, H - 200);
-    g.addColorStop(0, `rgba(255,30,30,${a})`);
-    g.addColorStop(1, 'rgba(255,30,30,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, H - 200, W, 200);
+    ctx.fillStyle = `rgba(247,97,85,${(1 - d / 4) * (Math.floor(now / 120) % 2 ? 0.9 : 0.5)})`;
+    ctx.fillRect(0, H - 140, 4, 140);
+    ctx.fillRect(W - 4, H - 140, 4, 140);
+    ctx.fillRect(4, H - 4, W - 8, 4);
   }
 
   popups = popups.filter((p) => now - p.t0 < 700);
@@ -572,47 +635,38 @@ function frame(now: number) {
     ctx.globalAlpha = 1;
   }
 
-  // HUD
-  const mult = r.cfg.multipliers.find(([min]) => r.streak >= min)![1] / 2;
-  ctx.fillStyle = 'rgba(0,0,0,.35)';
-  ctx.fillRect(0, 0, W, 92);
-  text(`${r.yards}`, W / 2, 50, 38, '#ffd54a');
-  text('YDS', W / 2, 70, 12);
-  text(`BEST ${best.yards}`, W - 36, 24, 12, '#fff', 'right');
-  text(`TD ${r.touchdowns}`, W - 36, 42, 12, '#fff', 'right');
-  text(fmtScore(r.score), W - 36, 60, 12, '#fff', 'right');
-  if (mult > 1) text(`×${mult}`, W - 36, 84, 18, '#ffd54a', 'right');
-  const frac = d / r.cfg.maxDistance;
-  ctx.fillStyle = 'rgba(0,0,0,.6)';
-  ctx.fillRect(36, 14, 84, 12);
-  ctx.fillStyle = frac < 0.3 ? '#ff5252' : frac < 0.6 ? '#ffd54a' : '#7cf07c';
-  ctx.fillRect(38, 16, 80 * frac, 8);
-  text('PURSUER', 36, 40, 10, '#fff', 'left');
+  drawHud(r, d);
   if (now - startAt < 1200 && r.row === START_ROW) text('GO!', W / 2, 300, 40, '#fff');
 
   if (DEBUG) {
-    text(`seed ${r.field.seed}`, 36, H - 56, 10, '#fff', 'left');
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = WHITE;
+    ctx.fillText(`seed ${r.field.seed}`, 36, H - 56);
     text(`row ${r.row} D ${d.toFixed(2)} V ${r.speed} streak ${r.streak}`, 36, H - 40, 10, '#fff', 'left');
     text(`t ${(r.t / 1000).toFixed(0)}ms freeze→${(r.freezeEnd / 1000).toFixed(0)}`, 36, H - 24, 10, '#fff', 'left');
   }
 
   if (phase === 'paused') {
-    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillStyle = 'rgba(16,26,40,.64)';
     ctx.fillRect(0, 0, W, H);
-    text('PAUSED', W / 2, 300, 36);
-    text('TAP TO RESUME', W / 2, 350, 16);
+    panel(42, 224, 276, 174);
+    text('PAUSED', W / 2, 293, 35, GOLD);
+    action('TAP TO RESUME', 330);
   }
   if (phase === 'over' && now - overAt > 250) {
-    ctx.fillStyle = 'rgba(0,0,0,.7)';
+    ctx.fillStyle = 'rgba(16,26,40,.64)';
     ctx.fillRect(0, 0, W, H);
-    if (!word(ctx, r.over!.cause === 'TACKLED' ? 'tackled' : 'caught', W / 2, 165, 2)) text(r.over!.cause, W / 2, 180, 44, '#ff5252');
-    text(`${r.yards} YDS`, W / 2, 250, 36, '#ffd54a');
-    text(`SCORE ${fmtScore(r.score)}`, W / 2, 285, 18);
-    text(`TD ${r.touchdowns}  JUKE ${r.jukes}  BLOCK ${r.blocks}  STREAK ${r.maxStreak}`, W / 2, 315, 11);
-    if ((newBest.yards || newBest.score) && Math.floor(now / 300) % 2 === 0) word(ctx, 'newBest', W / 2, 410);
-    text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 355, 16, newBest.yards ? '#ffd54a' : '#fff');
-    text(newBest.score ? 'NEW BEST SCORE!' : `BEST SCORE ${fmtScore(best.score)}`, W / 2, 378, 14, newBest.score ? '#ffd54a' : '#fff');
-    if (now - overAt > 350) text('TAP TO RETRY', W / 2, 460, 22);
+    panel(34, 120, 292, 388);
+    if (!word(ctx, r.over!.cause === 'TACKLED' ? 'tackled' : 'caught', W / 2, 171, 1.75)) text(r.over!.cause, W / 2, 183, 35, GOLD);
+    text(`${r.yards} YDS`, W / 2, 247, 28, WHITE);
+    text(`SCORE ${fmtScore(r.score)}`, W / 2, 277, 14, WHITE);
+    ctx.fillStyle = TRIM;
+    ctx.fillRect(56, 298, 248, 2);
+    text(`TD ${r.touchdowns}  JUKE ${r.jukes}  BLOCK ${r.blocks}  STREAK ${r.maxStreak}`, W / 2, 324, 12, MUTED);
+    text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 370, 14, newBest.yards ? GOLD : MUTED);
+    text(newBest.score ? 'NEW BEST SCORE!' : `BEST SCORE ${fmtScore(best.score)}`, W / 2, 394, 14, newBest.score ? GOLD : MUTED);
+    if (now - overAt > 350) action('TAP TO RETRY', 438);
   }
 }
 requestAnimationFrame(frame);

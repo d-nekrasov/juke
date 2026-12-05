@@ -23,12 +23,12 @@ export const FRAMES = {
 
 /** Words on logo.png: [x, y, w, h], measured from the processed sheet. */
 export const WORDS = {
-  logo: [1, 10, 158, 43],
-  touchdown: [21, 68, 118, 16],
-  juke: [36, 89, 87, 22],
-  tackled: [21, 113, 117, 22],
-  caught: [24, 137, 111, 22],
-  newBest: [21, 163, 118, 18],
+  logo: [1, 10, 158, 42],
+  touchdown: [21, 68, 114, 16],
+  juke: [50, 92, 54, 16],
+  tackled: [38, 116, 82, 16],
+  caught: [44, 140, 70, 16],
+  newBest: [27, 164, 102, 16],
 } as const;
 export type Word = keyof typeof WORDS;
 
