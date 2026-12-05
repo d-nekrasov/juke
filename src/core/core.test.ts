@@ -172,6 +172,28 @@ describe('Tempo Streak and score', () => {
   });
 });
 
+describe('truck', () => {
+  it('streak 20 survives one collision: 5 yards, no distance, streak spent; the next collision tackles', () => {
+    const run = scripted([...E(21), 'STATIC_LEFT', 'EMPTY', 'STATIC_LEFT']);
+    for (let i = 0; i <= 20; i++) command(run, 'LEFT', ms(i * 200));
+    expect(run.streak).toBe(20);
+    tick(run, ms(21 * 200));
+    const d0 = run.distance;
+    expect(command(run, 'LEFT', ms(21 * 200))).toBe('step'); // into the DL
+    expect([run.row, run.yards, run.streak, run.trucks, run.distance]).toEqual([22, 110, 0, 1, d0]);
+    expect(run.last).toMatchObject({ truck: true, juke: false, block: false, points: 10 });
+    command(run, 'LEFT', ms(23 * 200));
+    expect(command(run, 'LEFT', ms(24 * 200))).toBe('tackled');
+  });
+
+  it('streak 19 still tackles', () => {
+    const run = scripted([...E(20), 'STATIC_LEFT']);
+    for (let i = 0; i <= 19; i++) command(run, 'LEFT', ms(i * 200));
+    expect(run.streak).toBe(19);
+    expect(command(run, 'LEFT', ms(20 * 200))).toBe('tackled');
+  });
+});
+
 describe('touchdown', () => {
   it('19 steps: 95 yards, no TD; 20th: 100 yards, +100, speed 10; again at 200', () => {
     const run = newRun('s');

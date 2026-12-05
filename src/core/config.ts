@@ -1,6 +1,6 @@
 // Versioned tunables (GDD §12). Change `version` whenever generation- or rule-affecting values change.
 export const CONFIG = {
-  version: 'gameplay-1',
+  version: 'gameplay-2',
   yardsPerStep: 5,
   rowsPerField: 20,
   startDistance: 10, // yards
@@ -8,6 +8,7 @@ export const CONFIG = {
   minIntervalUs: 100_000,
   streakWindowUs: 300_000,
   touchdownFreezeUs: 250_000,
+  truckStreak: 20, // at this streak a collision is survived: the streak is spent, no distance gained
   bufferRows: 12,
   maxForcedRun: 4,
   maxRetries: 8,

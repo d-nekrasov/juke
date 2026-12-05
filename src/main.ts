@@ -169,6 +169,14 @@ function onStep(r: Run, prevLane: Lane) {
     burst(LANE_X[other(r.lane)], r.row * ROW_H, 10, ['#fff', '#ffd54a']);
     vibrate(30);
   }
+  if (ev.truck) {
+    sfx.truck();
+    kick(8);
+    hitStopUntil = now + 60;
+    popup('TRUCK!', '#ff9a4a', LANE_X[r.lane], RB_Y - 60, 26);
+    burst(LANE_X[r.lane], r.row * ROW_H + 10, 16, ['#fff', '#ff9a4a', '#b52742']);
+    vibrate(60);
+  }
   if (ev.block) {
     sfx.block();
     kick(3);
@@ -623,6 +631,7 @@ function drawHud(r: Run, distance: number) {
   }
   const mult = r.cfg.multipliers.find(([min]) => r.streak >= min)![1] / 2;
   if (mult > 1) text(`×${mult}`, 16, 60, 14, GOLD, 'left');
+  if (r.streak >= r.cfg.truckStreak) text('TRUCK', 112, 60, 12, '#ff9a4a', 'right'); // one collision survivable
 }
 
 // --- frame ---
@@ -710,6 +719,7 @@ function frame(now: number) {
     ctx.fillStyle = TRIM;
     ctx.fillRect(56, 298, 248, 2);
     text(`TD ${r.touchdowns}  JUKE ${r.jukes}  BLOCK ${r.blocks}  STREAK ${r.maxStreak}`, W / 2, 324, 12, MUTED);
+    if (r.trucks) text(`TRUCK ${r.trucks}`, W / 2, 344, 12, MUTED);
     text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 370, 14, newBest.yards ? GOLD : MUTED);
     if (mode === 'daily') {
       const d = dailyNow();

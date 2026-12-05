@@ -81,6 +81,11 @@ export const sfx = {
     tone(140, 0.14, { type: 'sawtooth', vol: 0.18, to: 45 });
     noise(0.1, { vol: 0.3, freq: 500 });
   },
+  truck() {
+    noise(0.18, { vol: 0.45, freq: 600 });
+    tone(120, 0.2, { type: 'sawtooth', vol: 0.22, to: 40 });
+    noise(0.6, { vol: 0.14, freq: 1100, type: 'bandpass', at: 0.08, attack: 0.1 }); // crowd ooh
+  },
   tackle() {
     noise(0.3, { vol: 0.5, freq: 700 });
     tone(160, 0.3, { type: 'sawtooth', vol: 0.25, to: 35 });
