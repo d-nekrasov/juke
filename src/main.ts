@@ -63,6 +63,10 @@ let stepLanes: Lane[] = [];
 type Particle = { x: number; wy: number; vx: number; vy: number; life: number; max: number; color: string; size: number };
 let particles: Particle[] = [];
 let marks: { x: number; wy: number; t0: number }[] = [];
+// Short sprite animations from fx.png at a world position (dust, sparks).
+let anims: { frames: readonly number[]; x: number; wy: number; t0: number; fps: number }[] = [];
+// The defender the RB just beat: knocked down by a truck, or fooled by a juke/fake.
+let beat: { row: number; x: number; kind: 'dl' | 'lb' | 'fooled'; t0: number } | null = null;
 let popups: { text: string; color: string; x: number; y: number; t0: number; size: number; word?: Word; scale?: number }[] = [];
 
 const rowY = (r: number) => RB_Y - (r - camRow) * ROW_H;
@@ -77,7 +81,7 @@ function start() {
   activeBase = 0;
   runningSince = performance.now();
   camRow = run.row; rbX = LANE_X.LEFT;
-  particles = []; marks = []; popups = [];
+  particles = []; marks = []; popups = []; anims = []; beat = null;
   stepAt = cutAt = jukeAt = tdAt = clutchAt = -1e9;
   startAt = performance.now();
   bitRow = -1;
@@ -163,6 +167,7 @@ function onStep(r: Run, prevLane: Lane) {
     cutAt = now; cutDir = r.lane;
     sfx.cut();
     burst(LANE_X[prevLane] + (r.lane === 'RIGHT' ? 10 : -10), feetWy, 6, ['#c9b48a', '#a08860'], 0.6);
+    anims.push({ frames: [FRAMES.fx.dust], x: LANE_X[prevLane], wy: feetWy + 8, t0: now, fps: 6 });
   }
   if (ev.juke || ev.fake) {
     jukeAt = now;
@@ -170,6 +175,8 @@ function onStep(r: Run, prevLane: Lane) {
     if (ev.fake) popup('FAKE +40', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 22);
     else popup('JUKE!', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 26, 'juke');
     burst(LANE_X[other(r.lane)], r.row * ROW_H, 10, ['#fff', '#ffd54a']);
+    anims.push({ frames: FRAMES.fx.spark, x: LANE_X[other(r.lane)], wy: r.row * ROW_H + 20, t0: now, fps: 14 });
+    beat = { row: r.row, x: LANE_X[other(r.lane)], kind: 'fooled', t0: now };
     vibrate(30);
   }
   if (ev.clutch) {
@@ -187,6 +194,8 @@ function onStep(r: Run, prevLane: Lane) {
     hitStopUntil = now + 60;
     popup('TRUCK!', '#ff9a4a', LANE_X[r.lane], RB_Y - 60, 26);
     burst(LANE_X[r.lane], r.row * ROW_H + 10, 16, ['#fff', '#ff9a4a', '#b52742']);
+    anims.push({ frames: FRAMES.fx.spark, x: LANE_X[r.lane], wy: r.row * ROW_H + 30, t0: now, fps: 12 });
+    beat = { row: r.row, x: LANE_X[r.lane] + (r.lane === 'LEFT' ? -26 : 26), kind: r.field.at(r.row) === 'DYNAMIC' ? 'lb' : 'dl', t0: now };
     vibrate(60);
   }
   if (ev.block) {
@@ -194,6 +203,7 @@ function onStep(r: Run, prevLane: Lane) {
     kick(3);
     popup('BLOCK +10', '#9ad7ff', LANE_X[r.lane], RB_Y - 56, 16);
     burst(LANE_X[r.lane], r.row * ROW_H + 10, 10, ['#fff', '#9ad7ff']);
+    anims.push({ frames: FRAMES.fx.spark, x: LANE_X[r.lane] + 6, wy: r.row * ROW_H + 26, t0: now, fps: 14 });
   }
   if (ev.touchdown) {
     tdAt = now;
@@ -410,6 +420,17 @@ function drawDL(x: number, y: number, now: number, state: 'stance' | 'lunge' | '
   body(x, y + 4, state === 'blocked' ? '#6e1414' : DL_JERSEY, 46, 46, '9', DEF_HELMET, state === 'blocked' ? 3 : 0);
 }
 
+/** The defender the RB just went through or past, drawn on the RB's row until it scrolls away. */
+function drawBeaten(r: Run, now: number) {
+  if (!beat || beat.row < r.row - 2) return;
+  const y = rowY(beat.row) + 18, since = now - beat.t0;
+  shadow(beat.x, y, beat.kind === 'dl' ? 36 : 26);
+  if (beat.kind === 'dl') {
+    if (!sprite(ctx, 'dl', since < 150 ? FRAMES.dl.missed : FRAMES.dl.down, beat.x, y + 4)) return;
+    if (since > 150 && since < 1500) sprite(ctx, 'fx', FRAMES.fx.star, beat.x + Math.round(Math.sin(now / 90) * 10), y - 22);
+  } else sprite(ctx, 'lb', FRAMES.lb.missed, beat.x, y - 4);
+}
+
 function drawRow(r: Run, i: number, now: number) {
   const cell = r.field.at(i), y = rowY(i) + 18;
   const lunging = r.over?.cause === 'TACKLED' && r.over.row === i;
@@ -451,8 +472,8 @@ function drawRow(r: Run, i: number, now: number) {
         : st === 'COMMITTED' ? (toRight ? FRAMES.lb.leanRight : FRAMES.lb.leanLeft)
         : st === 'READING' ? FRAMES.lb.read : cycle(FRAMES.lb.wait, now, 3);
       if (!sprite(ctx, 'lb', f, x, y - 4)) body(x, y - 4, LB_JERSEY, 32, 40, '52', DEF_HELMET, st === 'COMMITTED' ? (toRight ? 5 : -5) : 0);
-      if (st === 'READING') text('?', x + 22, y - 44, 18, '#ffd54a');
-      if (nervous && Math.floor(now / 100) % 2) text('!', x + 22, y - 44, 18, '#ff9a4a');
+      if (st === 'READING' && !sprite(ctx, 'fx', FRAMES.fx.question, x + 26, y - 30)) text('?', x + 22, y - 44, 18, '#ffd54a');
+      if (nervous && Math.floor(now / 100) % 2 && !sprite(ctx, 'fx', FRAMES.fx.exclamation, x + 26, y - 30)) text('!', x + 22, y - 44, 18, '#ff9a4a');
       return;
     }
   }
@@ -473,8 +494,10 @@ function drawRB(r: Run, now: number) {
   } else if (now - cutAt < 130) {
     f = cutDir === 'LEFT' ? FRAMES.rb.cutLeft : FRAMES.rb.cutRight;
     lean = cutDir === 'RIGHT' ? 4 : -4;
+  } else if (now - tdAt < 450 && stepAt === tdAt) {
+    f = cycle(FRAMES.rb.celebrate, now - tdAt, 8);
   } else if (r.row === START_ROW && !over) {
-    f = FRAMES.rb.idle;
+    f = now - startAt < 400 ? FRAMES.rb.handoff : FRAMES.rb.idle;
   } else {
     f = momentum > 0.5 ? cycle([FRAMES.rb.sprint, ...FRAMES.rb.run], now, 14) : cycle(FRAMES.rb.run, now, 8 + momentum * 6);
     bob = sinceStep < 200 ? -2 : Math.round(Math.sin(now / 60));
@@ -484,6 +507,8 @@ function drawRB(r: Run, now: number) {
     sprite(ctx, 'rb', f, x, y + bob + 10);
     ctx.globalAlpha = 1;
   }
+  // Sweat when the pursuer is breathing down his neck.
+  if (!over && r.distance / 1e6 < 4 && Math.floor(now / 200) % 2) sprite(ctx, 'fx', FRAMES.fx.sweat, x + 18, y + bob - 40);
   if (sprite(ctx, 'rb', f, x, y + bob)) return;
   if (over) {
     ctx.save();
@@ -553,6 +578,8 @@ function drawFx(now: number, dt: number, frozen: boolean) {
   }
   ctx.globalAlpha = 1;
   particles = particles.filter((p) => p.life > 0);
+  anims = anims.filter((a) => now - a.t0 < (a.frames.length * 1000) / a.fps);
+  for (const a of anims) sprite(ctx, 'fx', a.frames[Math.floor(((now - a.t0) * a.fps) / 1000)], a.x, worldToY(a.wy));
 }
 
 function drawSpeedLines(r: Run, now: number) {
@@ -639,7 +666,10 @@ function drawHud(r: Run, distance: number) {
   text(yards, W / 2, 44, yards.length < 5 ? 35 : yards.length < 7 ? 21 : 14, GOLD);
   text('YDS', W / 2, 60, 12, MUTED);
   text(`BEST ${best.yards}`, W - 16, 20, 12, MUTED, 'right');
-  text(`TD ${r.touchdowns}`, W - 16, 36, 12, WHITE, 'right');
+  const td = String(r.touchdowns);
+  if (region(ctx, 'fx', (FRAMES.fx.ball % 6) * 32, Math.floor(FRAMES.fx.ball / 6) * 32, 32, 32, W - 16 - td.length * 6 - 16, 23, 16, 16))
+    text(td, W - 16, 36, 12, WHITE, 'right');
+  else text(`TD ${td}`, W - 16, 36, 12, WHITE, 'right');
   text('SCORE', 247, 60, 12, MUTED, 'left');
   const score = fmtScore(r.score);
   text(score, W - 16, 60, score.length <= 5 ? 14 : 12, WHITE, 'right');
@@ -693,6 +723,7 @@ function frame(now: number) {
   drawSpeedLines(r, now);
   drawFx(now, dt, frozen);
   for (let i = Math.ceil(camRow) + 7; i > r.row; i--) drawRow(r, i, now); // far to near
+  drawBeaten(r, now);
   drawGhost(r, now, dt);
   drawRB(r, now);
   drawPursuer(r, now);
@@ -742,6 +773,7 @@ function frame(now: number) {
     ctx.fillStyle = 'rgba(16,26,40,.64)';
     ctx.fillRect(0, 0, W, H);
     panel(34, 120, 292, 388);
+    if (newBest.yards || newBest.score || newBest.daily) word(ctx, 'newBest', W / 2, 98, 1.5 + (Math.floor(now / 250) % 2) * 0.1);
     if (!word(ctx, r.over!.cause === 'TACKLED' ? 'tackled' : 'caught', W / 2, 171, 1.75)) text(r.over!.cause, W / 2, 183, 35, GOLD);
     text(`${r.yards} YDS`, W / 2, 247, 28, WHITE);
     text(`SCORE ${fmtScore(r.score)}`, W / 2, 277, 14, WHITE);

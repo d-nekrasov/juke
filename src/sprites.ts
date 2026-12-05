@@ -18,7 +18,7 @@ export const FRAMES = {
   lb: { wait: [0, 1], read: 2, leanRight: 3, leanLeft: 4, lungeRight: 5, lungeLeft: 6, missed: 7 },
   ally: { ready: 0, drive: [1, 2], pancake: 3 },
   pursuer: { run: [0, 1, 2, 3], dive: [4, 5, 6] },
-  fx: { grass: [0, 1, 2, 3], cleat: 4, dust: 5, spark: [6, 7, 8], speed: 9, chevronDown: 12, chevronUp: 13 },
+  fx: { grass: [0, 1, 2, 3], cleat: 4, dust: 5, spark: [6, 7, 8], speed: 9, sweat: 10, chevronDown: 12, chevronUp: 13, question: 14, exclamation: 15, ball: 16, star: 17 },
 } as const;
 
 /** Words on logo.png: [x, y, w, h], measured from the processed sheet. */
