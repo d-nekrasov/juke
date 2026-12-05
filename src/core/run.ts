@@ -1,10 +1,11 @@
-import { CONFIG, type Config } from './config';
-import { Field, forcedLane, type Lane } from './field';
+import { CONFIG, tierAt, type Config } from './config';
+import { Field, isSafe, type Lane } from './field';
 
 export type Cause = 'TACKLED' | 'CAUGHT';
 export type Result = 'step' | 'ignored' | 'tackled' | 'caught';
+export type LBState = 'WAITING' | 'READING' | 'COMMITTED';
 
-const MICRO = 1_000_000; // distance is stored in millionths of a yard; speed in yd/s == millionths per µs
+const MICRO = 1_000_000; // distance in millionths of a yard; speed in yd/s == millionths per µs
 
 export interface Run {
   cfg: Config;
@@ -13,31 +14,65 @@ export interface Run {
   lane: Lane;
   yards: number;
   distance: number; // millionths of a yard
+  speed: number; // yd/s of the current tier
   t: number; // active time, integer µs
   lastStepT: number | null;
+  freezeEnd: number; // touchdown window: pursuit and tempo do not age before this active µs
+  streak: number;
+  maxStreak: number;
+  score: number; // half points
+  touchdowns: number;
+  jukes: number;
+  blocks: number;
+  attack: Record<number, Lane>; // LB read lane by row
+  last: { juke: boolean; block: boolean; touchdown: boolean; points: number } | null;
   over: null | { cause: Cause; t: number; row: number; lane: Lane };
 }
 
-export function newRun(seed: string, cfg: Config = CONFIG): Run {
+/** `startRow` > 0 is a debug shortcut to late patterns; the field is still generated canonically from row 0. */
+export function newRun(seed: string, cfg: Config = CONFIG, startRow = 0): Run {
   const field = new Field(seed, cfg);
-  field.at(cfg.bufferRows);
-  return {
-    cfg, field, row: 0, lane: 'LEFT', yards: 0,
-    distance: cfg.startDistance * MICRO, t: 0, lastStepT: null, over: null,
+  const yards = startRow * cfg.yardsPerStep;
+  const run: Run = {
+    cfg, field, row: startRow, lane: 'LEFT', yards,
+    distance: cfg.startDistance * MICRO, speed: tierAt(cfg, yards).speed, t: 0,
+    lastStepT: null, freezeEnd: 0, streak: 0, maxStreak: 0, score: 0,
+    touchdowns: 0, jukes: 0, blocks: 0, attack: {}, last: null, over: null,
   };
+  field.at(startRow + cfg.bufferRows);
+  readLB(run);
+  return run;
+}
+
+/** LBs at r − k ≤ 2 remember the RB lane once (also on run start). */
+function readLB(run: Run) {
+  for (const r of [run.row + 1, run.row + 2])
+    if (run.field.at(r) === 'DYNAMIC' && !(r in run.attack)) run.attack[r] = run.lane;
+}
+
+export function lbState(run: Run, r: number): LBState {
+  const d = r - run.row;
+  return d > 2 ? 'WAITING' : d === 2 ? 'READING' : 'COMMITTED';
+}
+
+/** Active time since the last successful step, excluding the touchdown window. */
+function tempoElapsed(run: Run, t: number): number {
+  const last = run.lastStepT!;
+  return t - last - Math.max(0, Math.min(t, run.freezeEnd) - last);
 }
 
 /** Advance active time. Returns true if this call ended the run with CAUGHT. */
 export function tick(run: Run, t: number): boolean {
   if (run.over || t <= run.t) return false;
-  const v = run.cfg.pursuerSpeed;
-  const left = run.distance - v * (t - run.t);
+  if (run.lastStepT !== null && tempoElapsed(run, t) > run.cfg.streakWindowUs) run.streak = 0;
+  const from = Math.max(run.t, run.freezeEnd);
+  const left = run.distance - run.speed * Math.max(0, t - from);
   if (left > 0) {
     run.distance = left;
     run.t = t;
     return false;
   }
-  run.t += Math.ceil(run.distance / v); // first µs with distance ≤ 0
+  run.t = from + Math.ceil(run.distance / run.speed); // first µs with distance ≤ 0
   run.distance = 0;
   run.over = { cause: 'CAUGHT', t: run.t, row: run.row, lane: run.lane };
   return true;
@@ -45,21 +80,43 @@ export function tick(run: Run, t: number): boolean {
 
 /** Process a direction command at active time t (§6). */
 export function command(run: Run, lane: Lane, t: number): Result {
+  const { cfg } = run;
   if (run.over) return 'ignored';
   if (tick(run, t)) return 'caught';
-  if (run.lastStepT !== null && t - run.lastStepT < run.cfg.minIntervalUs) return 'ignored';
+  if (run.lastStepT !== null && t - run.lastStepT < cfg.minIntervalUs) return 'ignored';
 
   const target = run.row + 1;
-  const row = run.field.at(target);
-  if (row !== 'EMPTY' && forcedLane(row) !== lane) {
+  const cell = run.field.at(target);
+  const attack = run.attack[target] ?? null;
+  if (!isSafe(cell, lane, attack)) {
     run.over = { cause: 'TACKLED', t, row: target, lane };
     return 'tackled';
   }
+  const juke = cell === 'DYNAMIC' && run.lane === attack;
+  const block = cell === 'BLOCK_LEFT' || cell === 'BLOCK_RIGHT';
+
+  run.streak = run.lastStepT !== null && tempoElapsed(run, t) <= cfg.streakWindowUs ? run.streak + 1 : 0;
+  run.maxStreak = Math.max(run.maxStreak, run.streak);
   run.row = target;
   run.lane = lane;
-  run.yards += run.cfg.yardsPerStep;
-  run.distance = Math.min(run.distance + run.cfg.yardsPerStep * MICRO, run.cfg.maxDistance * MICRO);
+  run.yards += cfg.yardsPerStep;
+  run.distance = Math.min(run.distance + cfg.yardsPerStep * MICRO, cfg.maxDistance * MICRO);
   run.lastStepT = t;
-  run.field.at(target + run.cfg.bufferRows);
+
+  const mult = cfg.multipliers.find(([min]) => run.streak >= min)![1];
+  let points = (cfg.points.step + (juke ? cfg.points.juke : 0) + (block ? cfg.points.block : 0)) * mult;
+  if (juke) run.jukes++;
+  if (block) run.blocks++;
+  const touchdown = target % cfg.rowsPerField === 0;
+  if (touchdown) {
+    run.touchdowns++;
+    points += cfg.points.touchdown * 2;
+    run.freezeEnd = t + cfg.touchdownFreezeUs;
+  }
+  run.score += points;
+  run.speed = tierAt(cfg, run.yards).speed;
+  run.field.at(target + cfg.bufferRows);
+  readLB(run);
+  run.last = { juke, block, touchdown, points };
   return 'step';
 }
