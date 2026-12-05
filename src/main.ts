@@ -2,7 +2,7 @@
 import { audio, sfx, suspendAudio, unlockAudio } from './audio';
 import { other, type Lane } from './core/field';
 import { command, lbState, newRun, tick, type Run } from './core/run';
-import { FRAMES, cycle, sprite } from './sprites';
+import { FRAMES, cycle, has, region, sprite, word, type Word } from './sprites';
 
 const W = 360, H = 640, ROW_H = 72, RB_Y = 460;
 const LANE_X: Record<Lane, number> = { LEFT: 120, RIGHT: 240 };
@@ -13,6 +13,7 @@ const START_ROW = Math.max(0, Math.floor(Number(params.get('from') ?? 0) / 5)); 
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
+ctx.imageSmoothingEnabled = false;
 
 // --- persistence (works without storage) ---
 const load = <T>(k: string, def: T): T => { try { return { ...def, ...JSON.parse(localStorage.getItem(k) ?? '{}') }; } catch { return def; } };
@@ -42,7 +43,7 @@ let shake = 0, hitStopUntil = 0, pursuerStepAcc = 0;
 type Particle = { x: number; wy: number; vx: number; vy: number; life: number; max: number; color: string; size: number };
 let particles: Particle[] = [];
 let marks: { x: number; wy: number; t0: number }[] = [];
-let popups: { text: string; color: string; x: number; y: number; t0: number; size: number }[] = [];
+let popups: { text: string; color: string; x: number; y: number; t0: number; size: number; word?: Word; scale?: number }[] = [];
 
 const rowY = (r: number) => RB_Y - (r - camRow) * ROW_H;
 const worldToY = (wy: number) => RB_Y + camRow * ROW_H - wy; // wy = row * ROW_H
@@ -96,8 +97,8 @@ function pause() {
 }
 
 const kick = (amp: number) => { if (settings.shake) shake = Math.max(shake, amp); };
-function popup(text: string, color: string, x: number, y: number, size = 22) {
-  popups.push({ text, color, x, y, t0: performance.now(), size });
+function popup(text: string, color: string, x: number, y: number, size = 22, w?: Word, scale = 1) {
+  popups.push({ text, color, x, y, t0: performance.now(), size, word: w, scale });
 }
 function burst(x: number, wy: number, n: number, colors: string[], speed = 1) {
   for (let i = 0; i < n; i++) {
@@ -131,7 +132,7 @@ function onStep(r: Run, prevLane: Lane) {
   if (ev.juke) {
     jukeAt = now;
     sfx.juke();
-    popup('JUKE!', '#ffd54a', LANE_X[r.lane], RB_Y - 56, 26);
+    popup('JUKE!', '#ffd54a', LANE_X[r.lane], RB_Y - 60, 26, 'juke');
     burst(LANE_X[other(r.lane)], r.row * ROW_H, 10, ['#fff', '#ffd54a']);
     vibrate(30);
   }
@@ -144,7 +145,7 @@ function onStep(r: Run, prevLane: Lane) {
   if (ev.touchdown) {
     tdAt = now;
     sfx.touchdown();
-    popup('TOUCHDOWN!', '#ffd54a', W / 2, 130, 34);
+    popup('TOUCHDOWN!', '#ffd54a', W / 2, 140, 34, 'touchdown', 2);
     vibrate(50);
   }
 }
@@ -264,6 +265,22 @@ const DL_JERSEY = '#9e1b1b', DEF_HELMET = '#7a1010', LB_JERSEY = '#c4361f', HOME
 
 function drawStands(now: number) {
   const cheer = now - tdAt < 1400;
+  if (has('stands')) {
+    const off = (((camRow * ROW_H) % 256) + 256) % 256; // scroll with the field
+    for (let y = off - 256; y < H; y += 256) {
+      region(ctx, 'stands', 0, 0, 32, 256, -4, y);
+      region(ctx, 'stands', 32, 0, 32, 256, W - 28, y);
+    }
+    if (cheer) { // crowd reaction over the outer stands
+      const f = 1 + (Math.floor(now / 120) % 3);
+      const coff = (((camRow * ROW_H) % 64) + 64) % 64;
+      for (let y = coff - 64; y < H; y += 64) {
+        region(ctx, 'crowd', f * 32, 0, 16, 64, 0, y, 16, 64);
+        region(ctx, 'crowd', f * 32, 0, 16, 64, W - 16, y, 16, 64, true);
+      }
+    }
+    return;
+  }
   const first = Math.floor(camRow) - 4, last = Math.ceil(camRow) + 8;
   for (let i = first; i <= last; i++) {
     const y = rowY(i);
@@ -295,7 +312,9 @@ function drawField(r: Run) {
   const field = r.cfg.rowsPerField;
   for (let i = Math.floor(camRow) - 4; i <= Math.ceil(camRow) + 8; i++) {
     const y = rowY(i);
-    if (i > 0 && i % field === 0) {
+    if (i > 0 && i % field === 0 && region(ctx, 'endzone', 0, 0, 300, 72, 30, y - ROW_H / 2)) {
+      // sprite end zone
+    } else if (i > 0 && i % field === 0) {
       ctx.fillStyle = '#1f5fa8';
       ctx.fillRect(30, y - ROW_H / 2, W - 60, ROW_H);
       ctx.fillStyle = 'rgba(255,255,255,.07)';
@@ -475,7 +494,7 @@ function frame(now: number) {
     ctx.fillRect(0, 0, W, H);
     for (let i = 0; i < 10; i++) { ctx.fillStyle = i % 2 ? '#2f7d32' : '#2a7330'; ctx.fillRect(30, i * ROW_H, W - 60, ROW_H); }
     drawStands(now);
-    text('JUKE!', W / 2, 230, 64, '#ffd54a');
+    if (!word(ctx, 'logo', W / 2, 215, 2)) text('JUKE!', W / 2, 230, 64, '#ffd54a');
     text(`BEST ${best.yards} YDS`, W / 2, 300, 18);
     text(`BEST SCORE ${fmtScore(best.score)}`, W / 2, 326, 14);
     if (Math.floor(now / 500) % 2 === 0) text('TAP TO PLAY', W / 2, 420, 22);
@@ -527,7 +546,8 @@ function frame(now: number) {
     const a = (now - p.t0) / 700;
     const pop = a < 0.15 ? 1 + (0.15 - a) * 3 : 1;
     ctx.globalAlpha = 1 - a * a;
-    text(p.text, p.x, p.y - a * 30, Math.round(p.size * pop), p.color);
+    if (!(p.word && word(ctx, p.word, p.x, p.y - a * 30, (p.scale ?? 1) * pop)))
+      text(p.text, p.x, p.y - a * 30, Math.round(p.size * pop), p.color);
     ctx.globalAlpha = 1;
   }
 
@@ -564,10 +584,11 @@ function frame(now: number) {
   if (phase === 'over' && now - overAt > 250) {
     ctx.fillStyle = 'rgba(0,0,0,.7)';
     ctx.fillRect(0, 0, W, H);
-    text(r.over!.cause, W / 2, 180, 44, '#ff5252');
+    if (!word(ctx, r.over!.cause === 'TACKLED' ? 'tackled' : 'caught', W / 2, 165, 2)) text(r.over!.cause, W / 2, 180, 44, '#ff5252');
     text(`${r.yards} YDS`, W / 2, 250, 36, '#ffd54a');
     text(`SCORE ${fmtScore(r.score)}`, W / 2, 285, 18);
     text(`TD ${r.touchdowns}  JUKE ${r.jukes}  BLOCK ${r.blocks}  STREAK ${r.maxStreak}`, W / 2, 315, 11);
+    if ((newBest.yards || newBest.score) && Math.floor(now / 300) % 2 === 0) word(ctx, 'newBest', W / 2, 410);
     text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 355, 16, newBest.yards ? '#ffd54a' : '#fff');
     text(newBest.score ? 'NEW BEST SCORE!' : `BEST SCORE ${fmtScore(best.score)}`, W / 2, 378, 14, newBest.score ? '#ffd54a' : '#fff');
     if (now - overAt > 350) text('TAP TO RETRY', W / 2, 460, 22);

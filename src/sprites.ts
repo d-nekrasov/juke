@@ -21,8 +21,20 @@ export const FRAMES = {
   fx: { grass: [0, 1, 2, 3], cleat: 4, dust: 5, spark: [6, 7, 8], speed: 9, chevronDown: 12, chevronUp: 13 },
 } as const;
 
-const images: Partial<Record<SheetName, HTMLImageElement>> = {};
-for (const name of Object.keys(SHEETS) as SheetName[]) {
+/** Words on logo.png: [x, y, w, h], measured from the processed sheet. */
+export const WORDS = {
+  logo: [1, 10, 158, 43],
+  touchdown: [21, 68, 118, 16],
+  juke: [36, 89, 87, 22],
+  tackled: [21, 113, 117, 22],
+  caught: [24, 137, 111, 22],
+  newBest: [21, 163, 118, 18],
+} as const;
+export type Word = keyof typeof WORDS;
+
+type ImageName = SheetName | 'stands' | 'crowd' | 'endzone' | 'logo';
+const images: Partial<Record<ImageName, HTMLImageElement>> = {};
+for (const name of [...Object.keys(SHEETS), 'stands', 'crowd', 'endzone', 'logo'] as ImageName[]) {
   const img = new Image();
   img.onload = () => (images[name] = img);
   img.src = `${import.meta.env.BASE_URL}sprites/${name}.png`;
@@ -43,6 +55,29 @@ export function sprite(ctx: CanvasRenderingContext2D, name: SheetName, frame: nu
     ctx.restore();
   }
   return true;
+}
+
+export const has = (name: ImageName) => !!images[name];
+
+/** Draw a raw region of an image (no grid). Returns false if the image isn't available. */
+export function region(ctx: CanvasRenderingContext2D, name: ImageName, sx: number, sy: number, sw: number, sh: number,
+  dx: number, dy: number, dw = sw, dh = sh, flip = false): boolean {
+  const img = images[name];
+  if (!img) return false;
+  if (!flip) ctx.drawImage(img, sx, sy, sw, sh, Math.round(dx), Math.round(dy), dw, dh);
+  else {
+    ctx.save();
+    ctx.scale(-1, 1);
+    ctx.drawImage(img, sx, sy, sw, sh, -Math.round(dx) - dw, Math.round(dy), dw, dh);
+    ctx.restore();
+  }
+  return true;
+}
+
+/** Draw a word from logo.png centred at (x, y) with integer-ish scale. */
+export function word(ctx: CanvasRenderingContext2D, w: Word, x: number, y: number, scale = 1): boolean {
+  const [sx, sy, sw, sh] = WORDS[w];
+  return region(ctx, 'logo', sx, sy, sw, sh, x - (sw * scale) / 2, y - (sh * scale) / 2, sw * scale, sh * scale);
 }
 
 /** Pick a looping frame from a list by time. */
