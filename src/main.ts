@@ -28,6 +28,12 @@ const load = <T>(k: string, def: T): T => { try { return { ...def, ...JSON.parse
 const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const best = load('juke.best', { yards: 0, score: 0 });
 const settings = load('juke.settings', { sound: true, shake: true });
+// Daily: one seed per local calendar day; the best run of the day is kept as a ghost.
+// Ghost steps are encoded as activeMs * 2 + (RIGHT ? 1 : 0); step i lands on row i + 1.
+const today = () => new Date().toLocaleDateString('sv'); // YYYY-MM-DD
+type Daily = { date: string; yards: number; steps: number[]; endMs: number };
+let daily = load<Daily>('juke.daily', { date: '', yards: 0, steps: [], endMs: 0 });
+const dailyNow = () => (daily.date === today() ? daily : { date: today(), yards: 0, steps: [], endMs: 0 });
 audio.on = settings.sound;
 const fmtScore = (half: number) => `${Math.floor(half / 2)}${half % 2 ? '.5' : ''}`;
 const vibrate = (ms: number) => { if (settings.shake && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); };
@@ -42,13 +48,17 @@ type Phase = 'title' | 'play' | 'paused' | 'over';
 let phase: Phase = 'title';
 let run: Run | null = null;
 let overAt = 0;
-let newBest = { yards: false, score: false };
+let newBest = { yards: false, score: false, daily: false };
+let mode: 'free' | 'daily' = 'free';
+let ghost: Daily | null = null; // frozen copy for the current run
+let ghostIdx = 0, ghostX = LANE_X.LEFT;
 
 // --- presentation state (never feeds back into the core) ---
 let camRow = 0, rbX = LANE_X.LEFT;
 let stepAt = -1e9, cutAt = -1e9, cutDir: Lane = 'LEFT', jukeAt = -1e9, tdAt = -1e9, startAt = 0;
 let shake = 0, hitStopUntil = 0, pursuerStepAcc = 0;
 let stepTimes: number[] = [];
+let stepLanes: Lane[] = [];
 type Particle = { x: number; wy: number; vx: number; vy: number; life: number; max: number; color: string; size: number };
 let particles: Particle[] = [];
 let marks: { x: number; wy: number; t0: number }[] = [];
@@ -58,8 +68,11 @@ const rowY = (r: number) => RB_Y - (r - camRow) * ROW_H;
 const worldToY = (wy: number) => RB_Y + camRow * ROW_H - wy; // wy = row * ROW_H
 
 function start() {
-  const seed = FIXED_SEED ?? crypto.getRandomValues(new Uint32Array(2)).join('-');
-  run = newRun(seed, undefined, START_ROW);
+  const d = dailyNow();
+  const seed = mode === 'daily' ? `daily-${d.date}` : FIXED_SEED ?? crypto.getRandomValues(new Uint32Array(2)).join('-');
+  run = newRun(seed, undefined, mode === 'daily' ? 0 : START_ROW);
+  ghost = mode === 'daily' && d.steps.length ? d : null;
+  ghostIdx = 0; ghostX = LANE_X.LEFT;
   activeBase = 0;
   runningSince = performance.now();
   camRow = run.row; rbX = LANE_X.LEFT;
@@ -68,6 +81,7 @@ function start() {
   startAt = performance.now();
   shake = 0;
   stepTimes = [];
+  stepLanes = [];
   sfx.whistle();
   phase = 'play'; // the start tap itself is not a step
 }
@@ -78,8 +92,14 @@ function finish() {
   phase = 'over';
   overAt = now;
   runningSince = null;
-  const counts = START_ROW === 0; // debug starts never touch records
-  newBest = { yards: counts && r.yards > best.yards, score: counts && r.score > best.score };
+  const counts = mode === 'daily' || START_ROW === 0; // debug starts never touch records
+  const d = dailyNow();
+  newBest = { yards: counts && r.yards > best.yards, score: counts && r.score > best.score, daily: mode === 'daily' && r.yards > d.yards };
+  if (newBest.daily) {
+    daily = { date: d.date, yards: r.yards, endMs: Math.round(r.over!.t / 1000),
+      steps: stepTimes.map((t, i) => Math.round(t / 1000) * 2 + (stepLanes[i] === 'RIGHT' ? 1 : 0)) };
+    save('juke.daily', daily);
+  }
   if (newBest.yards) best.yards = r.yards;
   if (newBest.score) best.score = r.score;
   save('juke.best', best);
@@ -95,7 +115,7 @@ function finish() {
     kick(6);
     vibrate(80);
   }
-  if (newBest.yards || newBest.score) setTimeout(() => sfx.newBest(), 450);
+  if (newBest.yards || newBest.score || newBest.daily) setTimeout(() => sfx.newBest(), 450);
 }
 
 function pause() {
@@ -125,6 +145,7 @@ function onStep(r: Run, prevLane: Lane) {
   const feetWy = r.row * ROW_H - 16;
   stepAt = now;
   stepTimes.push(r.lastStepT!);
+  stepLanes.push(r.lane);
   sfx.step(r.streak);
   // grass kicked backwards (down-screen), more with momentum
   for (let i = 0; i < 4 + Math.min(r.streak, 20) / 4; i++) {
@@ -165,7 +186,8 @@ function onStep(r: Run, prevLane: Lane) {
 // --- input ---
 const BUTTONS = {
   sound: { x: 50, y: 500, w: 120, h: 36 }, shake: { x: 190, y: 500, w: 120, h: 36 },
-  log: { x: 90, y: 546, w: 180, h: 30 },
+  daily: { x: 50, y: 546, w: 260, h: 36 },
+  log: { x: 90, y: 590, w: 180, h: 26 },
 };
 const hit = (b: { x: number; y: number; w: number; h: number }, x: number, y: number) =>
   x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
@@ -197,6 +219,7 @@ canvas.addEventListener('pointerdown', (e) => {
     if (hit(BUTTONS.sound, x, y)) return toggle('sound');
     if (hit(BUTTONS.shake, x, y)) return toggle('shake');
     if (PLAYTEST && hit(BUTTONS.log, x, y)) return void exportLog();
+    mode = hit(BUTTONS.daily, x, y) ? 'daily' : 'free';
   }
   input(x < W / 2 ? 'LEFT' : 'RIGHT', e.timeStamp);
 });
@@ -447,6 +470,25 @@ function drawRB(r: Run, now: number) {
   ctx.fillRect(x + 13 + lean, y - 22 + bob, 2, 2);
 }
 
+/** Best run of the day replayed by active time over the same field. */
+function drawGhost(r: Run, now: number, dt: number) {
+  const g = ghost;
+  if (!g) return;
+  const ms = r.t / 1000;
+  while (ghostIdx < g.steps.length && g.steps[ghostIdx] / 2 <= ms) ghostIdx++; // ms*2+bit: floor(v/2) == ms
+  const row = ghostIdx;
+  const lane: Lane = ghostIdx && g.steps[ghostIdx - 1] % 2 ? 'RIGHT' : 'LEFT';
+  ghostX += (LANE_X[lane] - ghostX) * (1 - Math.exp(-dt / 30));
+  const done = ms >= g.endMs;
+  const y = rowY(row) + 22;
+  if (y < 90) return text(`▲ GHOST +${(row - r.row) * r.cfg.yardsPerStep}`, W / 2, 96, 12, WHITE);
+  if (y > H - 20) return text(`GHOST -${(r.row - row) * r.cfg.yardsPerStep} ▼`, W / 2, H - 12, 12, MUTED);
+  ctx.globalAlpha = 0.4;
+  const f = done ? FRAMES.rb.tackled[1] : cycle(FRAMES.rb.run, now, 8);
+  if (!sprite(ctx, 'rb', f, ghostX, y)) body(ghostX, y, '#fff', 28, 42, '22', '#fff');
+  ctx.globalAlpha = 1;
+}
+
 function drawPursuer(r: Run, now: number) {
   const d = r.distance / 1e6;
   const caught = r.over?.cause === 'CAUGHT';
@@ -538,12 +580,15 @@ function drawTitle(now: number) {
   action('TAP TO PLAY', 396);
   button(BUTTONS.sound, 'SOUND', settings.sound);
   button(BUTTONS.shake, 'SHAKE', settings.shake);
+  const d = dailyNow();
+  panel(BUTTONS.daily.x, BUTTONS.daily.y, BUTTONS.daily.w, BUTTONS.daily.h);
+  text(`DAILY ${d.date.slice(5)}`, BUTTONS.daily.x + 12, BUTTONS.daily.y + 23, 14, GOLD, 'left');
+  text(d.yards ? `BEST ${d.yards}` : 'NEW FIELD', BUTTONS.daily.x + BUTTONS.daily.w - 12, BUTTONS.daily.y + 23, 12, d.yards ? WHITE : MUTED, 'right');
   if (PLAYTEST) {
     const b = BUTTONS.log;
     panel(b.x, b.y, b.w, b.h);
-    text(`EXPORT LOG (${logCount()})`, b.x + b.w / 2, b.y + 19, 12, MUTED);
-  }
-  text('← / → OR TAP HALVES · M MUTES', W / 2, 603, 12);
+    text(`EXPORT LOG (${logCount()})`, b.x + b.w / 2, b.y + 17, 12, MUTED);
+  } else text('← / → OR TAP HALVES · M MUTES', W / 2, 612, 12);
 }
 
 function drawHud(r: Run, distance: number) {
@@ -613,6 +658,7 @@ function frame(now: number) {
   drawSpeedLines(r, now);
   drawFx(now, dt, frozen);
   for (let i = Math.ceil(camRow) + 7; i > r.row; i--) drawRow(r, i, now); // far to near
+  drawGhost(r, now, dt);
   drawRB(r, now);
   drawPursuer(r, now);
   ctx.restore();
@@ -665,7 +711,10 @@ function frame(now: number) {
     ctx.fillRect(56, 298, 248, 2);
     text(`TD ${r.touchdowns}  JUKE ${r.jukes}  BLOCK ${r.blocks}  STREAK ${r.maxStreak}`, W / 2, 324, 12, MUTED);
     text(newBest.yards ? 'NEW BEST YARDS!' : `BEST ${best.yards} YDS`, W / 2, 370, 14, newBest.yards ? GOLD : MUTED);
-    text(newBest.score ? 'NEW BEST SCORE!' : `BEST SCORE ${fmtScore(best.score)}`, W / 2, 394, 14, newBest.score ? GOLD : MUTED);
+    if (mode === 'daily') {
+      const d = dailyNow();
+      text(newBest.daily ? 'NEW DAILY BEST!' : `DAILY BEST ${d.yards} YDS`, W / 2, 394, 14, newBest.daily ? GOLD : MUTED);
+    } else text(newBest.score ? 'NEW BEST SCORE!' : `BEST SCORE ${fmtScore(best.score)}`, W / 2, 394, 14, newBest.score ? GOLD : MUTED);
     if (now - overAt > 350) action('TAP TO RETRY', 438);
   }
 }

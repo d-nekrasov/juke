@@ -24,6 +24,7 @@ const glyphs: Record<string, readonly number[]> = {
   '(': [2, 4, 8, 8, 8, 4, 2], ')': [8, 4, 2, 2, 2, 4, 8],
   '←': [0, 4, 8, 31, 8, 4, 0], '→': [0, 4, 2, 31, 2, 4, 0],
   '×': [0, 17, 10, 4, 10, 17, 0], '_': [0, 0, 0, 0, 0, 0, 31],
+  '▲': [0, 4, 14, 31, 0, 0, 0], '▼': [0, 0, 0, 31, 14, 4, 0],
 };
 
 /** Draw 5×7 glyphs using an integer pixel size and a bottom-aligned baseline. */
